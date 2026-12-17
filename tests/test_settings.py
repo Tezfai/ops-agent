@@ -180,3 +180,13 @@ def test_reserved_benchmark_imports_are_blocked():
         blockers[0].find_spec("benchmarks")
     assert blockers[0].find_spec("benchmarks_unrelated") is None
     assert not any(name == "benchmarks" or name.startswith("benchmarks.") for name in sys.modules)
+
+
+def test_run_limits_require_positive_integers():
+    assert settings().run_actor_limit == 4 and settings().run_workspace_limit == 16
+    assert settings(RUN_ACTOR_LIMIT="2").run_actor_limit == 2
+    for key in ("RUN_ACTOR_LIMIT", "RUN_WORKSPACE_LIMIT"):
+        for invalid in ("0", "-1", "1.5", CANARY, "9999999"):
+            with pytest.raises(SettingsError, match=key) as exc:
+                settings(**{key: invalid})
+            assert CANARY not in str(exc.value)

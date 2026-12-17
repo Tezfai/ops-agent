@@ -30,6 +30,7 @@ WEAK_SESSION_SECRETS = frozenset({"dev", "development", "secret", "changeme", "c
 # Every setting in the configuration contract, in display order.
 SETTING_NAMES = (
     "APP_ENV", "AUTH_MODE", "MODEL_PROVIDER", "ALLOW_HOSTED_CALLS",
+    "RUN_ACTOR_LIMIT", "RUN_WORKSPACE_LIMIT",
     "DATABASE_URL", "TEST_DATABASE_URL",
     "OPENAI_API_KEY", "OPENAI_MODEL",
     "SMALL_MODEL_BASE_URL", "SMALL_MODEL", "SMALL_MODEL_REVISION", "SMALL_MODEL_MAX_TOKENS",
@@ -38,6 +39,8 @@ SETTING_NAMES = (
 SECRET_NAMES = frozenset({"DATABASE_URL", "TEST_DATABASE_URL", "OPENAI_API_KEY", "OIDC_CLIENT_SECRET",
                           "SESSION_SECRET"})
 DEFAULTS = {
+    "RUN_ACTOR_LIMIT": "4",
+    "RUN_WORKSPACE_LIMIT": "16",
     "APP_ENV": "local",
     "AUTH_MODE": "local_demo",
     "MODEL_PROVIDER": "mock",
@@ -104,6 +107,8 @@ class Settings:
     oidc_client_secret: Secret
     oidc_redirect_uri: str
     session_secret: Secret
+    run_actor_limit: int = 4
+    run_workspace_limit: int = 16
     # Names whose value came from the environment or .env rather than a default.
     explicitly_set: frozenset[str] = field(default_factory=frozenset)
 
@@ -272,7 +277,16 @@ def load_settings(environ: Mapping[str, str] | None = None,
     max_tokens = raw["SMALL_MODEL_MAX_TOKENS"]
     if not (max_tokens.isascii() and max_tokens.isdecimal()) or int(max_tokens) < 1:
         raise SettingsError("SMALL_MODEL_MAX_TOKENS must be a positive integer.")
+
+    def limit(name: str) -> int:
+        value = raw[name]
+        if not (value.isascii() and value.isdecimal() and len(value) <= 6 and int(value) > 0):
+            raise SettingsError(f"{name} must be an integer between 1 and 999999.")
+        return int(value)
+
     return Settings(
+        run_actor_limit=limit("RUN_ACTOR_LIMIT"),
+        run_workspace_limit=limit("RUN_WORKSPACE_LIMIT"),
         app_env=_choice("APP_ENV", raw["APP_ENV"], APP_ENVS),
         auth_mode=_choice("AUTH_MODE", raw["AUTH_MODE"], AUTH_MODES),
         model_provider=_choice("MODEL_PROVIDER", raw["MODEL_PROVIDER"], MODEL_PROVIDERS),

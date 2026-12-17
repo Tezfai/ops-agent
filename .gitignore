@@ -20,3 +20,4 @@ dist/
 *.key
 *.p12
 *.pfx
+/CODEX-JOURNAL.md

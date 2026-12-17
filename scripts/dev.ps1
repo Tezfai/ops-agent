@@ -27,7 +27,7 @@
 [CmdletBinding()]
 param(
     [Parameter(Position = 0)]
-    [ValidateSet('help', 'doctor', 'setup', 'start', 'test', 'stop', 'status', 'reset-demo')]
+    [ValidateSet('help', 'doctor', 'setup', 'start', 'worker', 'migrate', 'test', 'stop', 'status', 'reset-demo')]
     [string]$Command = 'help',
     [string[]]$PytestArgs = @(),
     [int]$ApiPort = 8000
@@ -249,6 +249,22 @@ switch ($Command) {
     'doctor'     { Invoke-Doctor }
     'setup'      { Invoke-Setup }
     'start'      { Invoke-Start }
+    'worker' {
+        Assert-Python
+        Start-Database
+        Invoke-WithLocalDatabase 'ops_agent' {
+            Invoke-Native $Python @('-m', 'ops_agent.doctor') 'Doctor'
+            Write-Step 'Running scripted worker locally. Press Ctrl+C to stop.'
+            Invoke-Native $Python @('-m', 'ops_agent.worker') 'Worker'
+        }
+    }
+    'migrate' {
+        Assert-Python
+        Start-Database
+        Invoke-WithLocalDatabase 'ops_agent' {
+            Invoke-Native $Python @((Join-Path $Root 'scripts\migrate.py')) 'Migration'
+        }
+    }
     'test'       { Invoke-Test }
     'stop'       { Invoke-Stop }
     'status'     { Invoke-Status }

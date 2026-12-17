@@ -1,10 +1,27 @@
 # ops-agent
 
-A portfolio project for a simulated billing support agent that will investigate
-duplicate charges, propose refunds, and execute approved refunds. Later work
-will fine-tune and benchmark a small open model against a hosted baseline.
-The backend simulates refunds without calling payment providers. A separate
-hosted agent can inspect simulated payments and create pending proposals.
+Investigate synthetic duplicate charges and send eligible proposals to a
+separate human reviewer. The local API and scripted worker use PostgreSQL.
+Only an authorized backend review can write a simulated refund. No payment
+processor is connected.
+
+Start with the [project plan](OPS_AGENT_BUILD_GUIDE.md), [current checkpoint](docs/implementation-status.md)
+and [working agreement](AGENTS.md). The plan describes the target product.
+The checkpoint records what is implemented and what still needs verification.
+
+~~~mermaid
+flowchart LR
+    Analyst -->|Open case, queue run| API[FastAPI]
+    API --> DB[(PostgreSQL)]
+    Worker -->|Claim, save progress| DB
+    Worker --> Mock[Scripted model]
+    Worker --> Gateway[Evidence and proposal tools]
+    Gateway --> Policy[Backend eligibility]
+    Policy --> DB
+    Reviewer -->|Separate decision| Review[Review endpoint]
+    Review --> Policy
+    Review -->|One simulated refund on approval| DB
+~~~
 
 ## Setup (Windows PowerShell)
 
@@ -24,7 +41,8 @@ separate disposable test database (`ops_agent_test`):
 ```powershell
 .\scripts\dev.ps1 setup    # venv + deps, start PostgreSQL, migrate, seed
 .\scripts\dev.ps1 start    # API on http://127.0.0.1:8000 (Ctrl+C to stop); does not reseed
-.\scripts\dev.ps1 test     # tests against ops_agent_test only
+.\scripts\dev.ps1 worker   # separate terminal, local scripted worker
+.\scripts\dev.ps1 test -PytestArgs tests/test_integration.py   # isolated local schemas
 .\scripts\dev.ps1 doctor   # configuration and service status, no secrets shown
 .\scripts\dev.ps1 stop     # stop PostgreSQL; data is kept
 ```
@@ -160,6 +178,33 @@ to `local-demo`. Unknown customers stop the upgrade for an explicit owner
 mapping, never automatic exposure. Keep a pre-upgrade backup: downgrade is
 refused if it would discard identity data. Restore that backup to a separate
 database and verify counts before switching back.
+
+## Durable investigations
+
+Follow the [PowerShell walkthrough and API contract](docs/investigations.md)
+to queue a case, restart the worker or reconnect to the result. Run the
+scripted worker in a separate terminal. It needs no model key. The analyst
+opens a case and starts a run. Only a reviewer can approve, reject or
+invalidate a proposal. A blocked tool attempt is recorded as an investigation
+failure, distinct from a correct no-refund result. Currency and amount
+mismatches require clarification. The worker compares the listed evidence
+again before a decision, proposal creation or reuse. Changed evidence
+requires a fresh investigation. A linked stale pending proposal blocks
+retry until a reviewer invalidates or rejects it. Multiple stale matches
+require human clarification; the worker does not choose one arbitrarily.
+
+For the review queue use `GET /api/v1/proposals?status=pending&limit=25`.
+Pass `next_cursor` back as `cursor` with the same filters. Requests without
+query parameters still return an array. The analyst/reviewer detail response
+includes the invoice, linked case IDs and stored evidence version. Use the
+separate proposal `version` for review actions. If activity pagination returns
+`409 activity_changed`, reload the timeline from the first page.
+
+The local worker uses PostgreSQL 17. Upgrade an existing demo with
+`./scripts/dev.ps1 migrate` before starting the API and worker. The default
+active-run limits are four per analyst within a workspace and sixteen per
+workspace. At capacity, follow the 429 response's Retry-After header.
+See the [activity permissions and recovery notes](docs/investigations.md#contract-for-the-next-feature).
 
 ## Simulated refund workflow
 

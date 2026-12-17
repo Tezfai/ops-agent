@@ -20,7 +20,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from ops_agent import policy
-from ops_agent.actors import REVIEW, Actor, ActorDenied
+from ops_agent.actors import PROPOSE, REVIEW, Actor, ActorDenied
 from ops_agent.errors import PolicyRefusal
 from ops_agent.models import AuditEvent, Customer, IdempotencyKey, Invoice, Payment, Refund, RefundProposal
 
@@ -104,14 +104,18 @@ def refund_receipt(refund: Refund) -> dict:
             "amount_cents": refund.amount_cents, "currency": refund.currency}
 
 
-def proposal_view(session: Session, proposal: RefundProposal, payment: Payment) -> dict:
-    refund = session.scalar(select(Refund).where(Refund.proposal_id == proposal.id))
+def proposal_summary(proposal: RefundProposal, payment: Payment) -> dict:
     return {
         "id": proposal.id, "payment_id": proposal.payment_id, "status": proposal.status, "created_by": proposal.created_by,
         "amount_cents": payment.amount_cents, "currency": payment.currency, "version": proposal.version,
         "decision_reason": proposal.decision_reason, "decided_by": proposal.decided_by,
-        "decided_at": proposal.decided_at, "refund": refund_receipt(refund) if refund else None,
+        "decided_at": proposal.decided_at,
     }
+
+
+def proposal_view(session: Session, proposal: RefundProposal, payment: Payment) -> dict:
+    refund = session.scalar(select(Refund).where(Refund.proposal_id == proposal.id))
+    return {**proposal_summary(proposal, payment), "refund": refund_receipt(refund) if refund else None}
 
 
 def require_pending(proposal: RefundProposal, expected_version: int) -> None:
@@ -227,3 +231,41 @@ def invalidate(session: Session, proposal_id: uuid.UUID, expected_version: int, 
     result = proposal_view(session, locked.proposal, locked.payment)
     session.commit()
     return result
+
+
+def propose(session: Session, payment_id: uuid.UUID, actor: Actor, correlation_id: str | None,
+            customer_id: uuid.UUID | None = None) -> dict:
+    """Caller commits the proposal, audit and any run effect in one transaction."""
+    actor.require(PROPOSE)
+    locked = lock_scoped_payment(session, payment_id, actor)
+    if locked is None or (customer_id is not None and locked[1].customer_id != customer_id):
+        raise not_found("Payment")
+    payment, invoice = locked
+    decision = policy.evaluate(session, payment, invoice)
+    if not decision.eligible:
+        raise PolicyRefusal(409, decision.reason, decision.message)
+    existing = pending_proposal_for(session, payment.id)
+    if existing is None:
+        proposal = RefundProposal(payment_id=payment.id, status="pending", created_by=actor.actor_id,
+                                  evidence_fingerprint=policy.evidence_fingerprint(session, invoice))
+        try:
+            with session.begin_nested():
+                session.add(proposal)
+        except IntegrityError:
+            # Backstop for a writer that bypassed the invoice lock: the partial unique index won.
+            existing = pending_proposal_for(session, payment_id)
+            if existing is None:
+                raise
+        else:
+            session.add(AuditEvent(workspace=actor.workspace, actor_type=actor.actor_type,
+                                   actor_id=actor.actor_id, action="proposal_created", target_type="refund_proposal",
+                                   target_id=proposal.id, outcome="committed", correlation_id=correlation_id,
+                                   details={"policy": policy.POLICY_VERSION}))
+            return {**proposal_view(session, proposal, payment), "reused": False}
+    stale = stale_reason(session, actor, existing, payment, invoice)
+    if stale is not None:
+        raise PolicyRefusal(409, "existing_proposal_stale",
+                            "A pending proposal for this payment can no longer be approved. A reviewer must "
+                            "invalidate it before a new proposal can be created.",
+                            proposal_id=str(existing.id), stale_reason=stale)
+    return {**proposal_view(session, existing, payment), "reused": True}

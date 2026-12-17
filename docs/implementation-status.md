@@ -2,7 +2,7 @@
 
 Persistent progress record for `OPS_AGENT_BUILD_GUIDE.md` (version 1,
 13 December 2026). Update after every feature. If work is interrupted, recheck
-`git status` and resume at the first feature below that is not `verified`.
+`git status` and follow the resume checkpoint within the current authorization.
 
 Status labels: **verified** (tested in this checkout), **partial**, **missing**,
 **blocked**. README claims are not treated as verification.
@@ -10,12 +10,37 @@ Status labels: **verified** (tested in this checkout), **partial**, **missing**,
 ## Working agreement
 
 - Branch `main`, up to date with `origin/main`, clean tree at audit time.
-  HEAD `2a29f81`; the guide's last reported push `e63f785` is HEAD~1.
+  Historical audit HEAD `2a29f81`; the guide's last reported push `e63f785` is HEAD~1.
 - The owner stages, commits and pushes. No Git writes by the agent.
 - One feature at a time; stop after each feature for an explicit "continue".
 - `.env` is never read, printed or edited by the agent.
 
-## Resume checkpoint (2026-12-17, after Feature 4)
+## Resume checkpoint (2026-12-17, after Feature 5)
+
+**Stop for owner review.** Features 0 through 5 are locally verified within
+their recorded limits. Feature 6 (operator UI, guide M5) is not authorized.
+Working base for this handoff was main at 42e7779. Changes were left unstaged,
+including new files. Recheck Git status and review untracked files too.
+
+- [Full plan](../OPS_AGENT_BUILD_GUIDE.md) and [current API contract](investigations.md).
+  Use section 7 below for feature numbering and section 8 for evidence.
+- Local demo is at 0006 with four synthetic payments, zero proposals and
+  zero refunds at migration verification. No external services are needed.
+- VS Code Copilot follow-up: **176 passed, 0 failed, 0 skipped**, including
+  97 PostgreSQL integration tests. Plain and mock scenarios passed 3/3 each.
+  See the final Feature 5 entry for verification, limits and repro commands.
+- Next: owner review of the Feature 5 corrections. No new migration after
+  0006. Do not resume old activity cursors. After explicit authorization
+  for Feature 6, recheck Docker, run the local integration
+  suite, start the API and worker separately, then follow guide section 9.
+  Read the Feature 5 follow-up below, including snapshot checks, stale
+  blockers, review pagination, activity_changed and the restricted auditor feed.
+  Resume via latest_run_id and status_url. Keep review separate.
+  No new providers, training, deployment or held-out evaluation.
+
+<details>
+<summary>Superseded handoff after Feature 4</summary>
+
 
 **Stop here.** Features 0-4 are verified locally. Feature 5 is not started
 or authorized. After explicit owner approval only: recheck Git and Docker,
@@ -178,7 +203,13 @@ step; if Feature 4 is complete, report and wait.
 
 </details>
 
+</details>
+
 ## 1. Current flow (as implemented)
+
+The [durable API and worker](investigations.md) use cases, run attempts,
+a two-tool gateway and human review. See the [architecture diagram](../README.md).
+The separate CLI compatibility flow remains available below.
 
 ```text
 operator CLI (scripts/agent_demo.py)
@@ -192,10 +223,10 @@ human reviewer (separate authorized request with version and Idempotency-Key)
   -> POST /refund-proposals/{id}/approve                 ops_agent/review.py -> one simulated refund
 ```
 
-There is no durable case or run yet. Review, audit and idempotency records
-commit together. The agent
-reaches the backend only over HTTP, so it cannot bypass server checks, and it
-has no approval tool (`agent.py` TOOLS;
+The CLI above uses HTTP and has no durable run of its own. Durable case
+investigations use the separate PostgreSQL worker and the same proposal
+service as the HTTP routes. Human approval, audit and receipt commit
+together. Neither agent has an approval tool (`agent.py` TOOLS;
 `tests/test_agent.py::test_yes_cannot_invoke_approval_tool`).
 
 ### Where the backend enforces eligibility
@@ -250,25 +281,25 @@ has no approval tool (`agent.py` TOOLS;
 
 | Guide area | Status | Evidence / gap |
 |---|---|---|
-| §3 Backend: FastAPI + PostgreSQL + Alembic + seed | verified | Local setup through 0004 and repeat seed; original baseline below is historical. |
+| §3 Backend: FastAPI + PostgreSQL + Alembic + seed | verified | Local setup through 0006 and prior repeat seed; original baseline below is historical. |
 | §3 Hosted / Ollama results, dataset v1.1, QLoRA pilot | preserved | Files present; hashes below. Reports not re-run. |
-| §4 Modular layout (api/domain/services) | partial | `main.py`, `actors.py`, `oidc.py`, `policy.py`, `review.py`; case/run services not started. |
-| §4 Durable runs + worker process | missing | Agent runs only in-process from CLI/runner. |
+| §4 Modular layout (api/domain/services) | partial | `main.py`, `actors.py`, `oidc.py`, `policy.py`, `review.py`; case and run service in `investigations.py`, worker in `worker.py`. |
+| §4 Durable runs + worker process | verified locally | PostgreSQL leases and crash recovery in `test_run_crash_after_proposal_commit`. |
 | §5 Typed settings loader | verified | `ops_agent/settings.py` and `tests/test_settings.py`; API startup enforces identity settings. Legacy model adapters deferred to Feature 7. |
 | §5 Doctor command | verified | `scripts/dev.ps1 doctor` checked loopback DB and migration head without inference. |
 | §5 Local PostgreSQL / separate test DB | verified | Feature 2: `compose.yaml`, `scripts/dev.ps1`, `ops_agent` + `ops_agent_test` DBs; fresh setup, repeat seed, tests and restart drill run 2026-12-16. |
 | §3 Backend integration tests (concurrency, replay, rollback) | verified | First run in this checkout: `tests/test_integration.py` 15/15 against local PostgreSQL (Feature 2); 25/25 after Feature 3. |
 | §5 `.env.example` | verified | Includes runtime, test DB, provider and shared identity settings. |
-| §5 Mock provider for app runtime | partial | Scripted mock exists only in `scripts/run_scenarios.py` (`--agent mock`). |
+| §5 Mock provider for app runtime | verified locally | `gateway.ScriptedModel` in worker plus separate scenario CLI. |
 | §6 Domain policy module | verified | `ops_agent/policy.py` (Feature 3), used by proposal creation and approval. |
-| §6 Case / run / tool-event / audit / idempotency tables | partial | `audit_events` (append-only trigger) and `idempotency_keys` added in Feature 3b (migration 0003). Case, run and tool-event tables still missing (Feature 5). |
+| §6 Case / run / tool-event / audit / idempotency tables | verified locally | `audit_events` (append-only trigger) and `idempotency_keys` added in Feature 3b (migration 0003). Migration 0005 adds cases, runs and tool_events. Migration 0006 adds proposal ownership constraints and protects tool history. |
 | §6 Proposal states | verified | `pending` → `approved` / `rejected` / `invalidated`, with `version`, `decision_reason`, `decided_by`, `decided_at` (Feature 3b). No `expired` state yet (no expiry policy defined). |
 | §6 One pending proposal per payment | verified | Partial unique index `uq_refund_proposals_one_pending` (migration 0002); reuse returns 200 `reused: true` (Feature 3). |
 | §6 Atomic approval with lock + recheck | verified | Lock order invoice → payment → proposal; eligibility + evidence fingerprint rechecked (Feature 3). |
 | §6 Idempotency-Key, expected_version, reviewer identity | verified | Live role and workspace checked before key replay. Revoked reviewers receive 403, including through aliases. |
-| §6 Workspace / tenant scoping | verified | `Customer.workspace_id`, membership and SQL predicates on every existing business route. No nested case resources yet. |
-| §7 `/api/v1/*` contract, error envelope, health | partial | `/me`, payments, proposals, review and refunds under `/api/v1`; same handlers as legacy paths. Public health. Cases/runs, pagination and final error envelope remain. |
-| §8 Provider-neutral contract | partial | `Model` protocol (`agent.py:70`) with OpenAI and local adapters. Bounds 4 model calls / 4 tools per call (`agent.py:15-16`); the guide's product bounds (6 turns / 8 tools / deadline) are not present. |
+| §6 Workspace / tenant scoping | verified | `Customer.workspace_id`, membership and SQL predicates on every existing business route. Scoped case, activity, enqueue and run status routes tested. |
+| §7 `/api/v1/*` contract, error envelope, health | partial | `/me`, payments, proposals, review and refunds under `/api/v1`; same handlers as legacy paths. Public health. Typed case/run responses, scoped activity and opt-in proposal pagination. Final error envelope remains. |
+| §8 Provider-neutral contract | partial | `Model` protocol (`agent.py:70`) with OpenAI and local adapters. Bounds 4 model calls / 4 tools per call (`agent.py:15-16`); scripted worker uses stricter two-turn, two-tool limits and 180 s deadline. |
 | §8 Loopback-only local endpoint | verified | `local_model.py:37-43`; `tests/test_local_model.py` passed. |
 | §8 Hosted calls explicitly enabled | missing | Hosted adapter runs whenever a key is configured; no `ALLOW_HOSTED_CALLS`. |
 | §9 Operator console (web/) | missing | No frontend. |
@@ -276,7 +307,7 @@ has no approval tool (`agent.py` TOOLS;
 | §11 QLoRA diagnostic command | missing | `training/pilot.py`, `training/qlora.py` exist; no read-only diagnostic. |
 | §12 Test matrix | partial | See Baseline. |
 | §13 dev.ps1, CI, container, recovery drills | partial | Local scripts verified; CI, packaging and remaining drills deferred. |
-| §15 docs/architecture, operations, owner-setup, evaluation | partial | README setup and this log; final handoff deferred. |
+| §15 docs/architecture, operations, owner-setup, evaluation | partial | README architecture, docs/investigations.md and this log. Final handoff deferred. |
 
 ## 3. Held-out boundary and safe test selection
 
@@ -300,12 +331,12 @@ Static import check (import lines only):
 | `scripts/agent_demo.py`, `scripts/check_model.py` | No |
 | `tests/test_agent.py`, `tests/test_local_model.py`, `tests/test_integration.py`, `tests/test_sft_dataset.py` | No |
 | `tests/test_training_pilot.py` | Imports `training.pilot` (not inspected further; README says the pilot avoids benchmark modules). Needs the training venv. |
-| `tests/test_sft_v11.py` | Not inspected (read denied by tool policy); treat as unverified until checked. |
+| `tests/test_sft_v11.py` | No direct benchmark import. Included in the Feature 5 safe suite. |
 
 Safe default selection for development:
 
 ```powershell
-.\.venv\Scripts\python.exe -m pytest -q tests\test_agent.py tests\test_local_model.py tests\test_integration.py
+.\scripts\dev.ps1 test -PytestArgs tests/test_agent.py,tests/test_local_model.py,tests/test_integration.py
 ```
 
 Never run bare `pytest` against a remote `DATABASE_URL`. Since Feature 1,
@@ -365,7 +396,7 @@ SHA-256 computed during the audit (nothing regenerated):
 | 3 | Eligibility policy module, D1 manual review, D2 one pending proposal, stale-evidence approval, migration 0002 (M2, part) | **verified** |
 | 3b | Reject, invalidate, expected_version, approval Idempotency-Key, append-only audit, fail-closed legacy proposals, migration 0003 (M2, rest) | **verified** |
 | 4 | Identity and authorization: roles/capabilities, workspaces, local personas, shared mode fail-closed, legacy routes secured (M3) | **verified locally** — 132 tests passed; live IdP unverified |
-| 5 | Cases, durable runs, worker with leases, two-tool gateway, mock provider and recovery (M4) | not started; requires explicit owner approval |
+| 5 | Cases, durable runs, worker with leases, two-tool gateway, mock provider and recovery (M4) | **verified locally** (mock only, 43 investigation tests after follow-up; owner review pending) |
 | 6 | Operator UI in `web/` (M5) | not started |
 | 7 | Provider integration hardening (M6) | not started |
 | 8 | Evaluation catalog and read-only QLoRA diagnostic (M7) | not started |
@@ -860,4 +891,138 @@ Unverified: live IdP/TLS/browser and proxy configuration, upstream account
 revocation without local membership removal, deployment-specific DB grants,
 future nested case/run permissions, reserved benchmark compatibility. No
 Neon, hosted inference, training, benchmark collection or report changes.
-Next: wait for explicit approval before Feature 5. No Git writes by the agent.
+Feature 5 subsequently authorized on 2026-12-17. Owner retains all Git writes.
+
+### Feature 5 — durable scripted investigations (2026-12-17)
+
+**Verified locally, guide M4.** Migration 0005 adds scoped cases, attempt
+history, a partial unique active-run index, terminal protection and tool
+events. `ops_agent/investigations.py` serves case creation, filtered queue,
+detail, activity, enqueue and status through `main.py`. Status is derived
+from the latest attempt and live proposal. Both direct and worker calls use
+`review.propose`. Proposal creation is now audited in the same transaction.
+
+`worker.py` and `gateway.py` use a scripted provider with no external calls.
+The worker checks live membership, renews a token between short steps, and
+persists evidence before accepting one proposal for a listed payment.
+Failed, timed-out, blocked and successful negative results are distinguishable.
+The tool transaction commits the proposal link before finalization.
+See [reproduction and contract](investigations.md).
+
+**Verification**
+
+- Baseline 54/54 local integration tests. First 14 new tests passed. Four
+  more cover concurrency and reuse, expiry, mid-run demotion and rollback.
+- The subprocess test exits with code 72 immediately after proposal commit.
+  The test advances lease expiry in SQL. A replacement worker linked the same
+  proposal without a second dispatch. One pending proposal, zero refunds.
+- The initial broad run had 144 passes and six replay failures. Added the new
+  dependent tables to the isolated scenario reset in scripts/generate_sft_dataset.py.
+  Before review, the following command (PowerShell, repo root) passed 150, failed 0,
+  skipped 0 in 101.76 s. One Starlette TestClient HTTPX deprecation warning.
+
+```powershell
+.\scripts\dev.ps1 test -PytestArgs tests/test_health.py,tests/test_settings.py,tests/test_agent.py,tests/test_local_model.py,tests/test_integration.py,tests/test_sft_dataset.py,tests/test_sft_v11.py,--tb=short
+```
+
+- Ran scripts/run_scenarios.py with no arguments and with --agent mock under
+  the dev script's isolated ops_agent_test override. Both passed 3/3.
+- Ran `./scripts/dev.ps1 migrate` against the local Docker demo. Verified
+  0004 to 0005 with unchanged counts. Empty and populated upgrades, guarded
+  downgrade and terminal immutability exercised in disposable schemas.
+
+**Limits and next action**
+
+The mock uses up to 100 scoped payments and ignores free-text instructions.
+No natural-language judgment is demonstrated. Lease renewal occurs between
+bounded mock calls. Long provider calls need independent heartbeat and
+cancellation support. Production load testing, final error envelope, live OIDC,
+TLS, browser tests, external adapters and deployment remain separate work.
+No live calls, benchmark collection or training. Static type checks were
+not rerun. Stop before Feature 6 and leave all Git writes to the owner.
+
+### Feature 5 review follow-up — 2026-12-17
+
+**Scope.** All eight review findings addressed. No Feature 6 changes.
+The [API contract](investigations.md) is the handoff for the next agent.
+
+| Finding | Implementation and verification |
+| --- | --- |
+| Worker blocked on invoice | Worker lock and statement timeouts use the remaining lease and deadline. PostgreSQL 17 also has a transaction timeout. An independent invoice lock outlived a short real lease while a second customer completed. A fresh claim then finished the first run. |
+| Inconsistent charges | Script compares each capture with invoice currency and total. Currency, partial amounts and multiple targets require clarification. Exactly 100 payments can be listed. 101 fails closed. |
+| Recovered negative | Fresh evidence is compared under parent locks before finalization. Adding a capture after an interrupted list yielded clarify with evidence_changed. |
+| Stale pending proposal | blocking_proposal_id and stale_reason survive refusal separately from proposal_id. Tested 409 until human invalidation and success on the next attempt. |
+| Historical integrity | Migration 0006 backfills derived provenance keys. Composite foreign keys reject cross-customer links and subsequent reassignment. Tool rows are immutable and cannot be added to terminal attempts. Populated migration round trip verified. |
+| Activity | Ordered event assertions cover attribution and the terminal-only auditor feed. Exposed details use an allowlist. |
+| Admission | A transaction advisory lock serializes workspace counts and inserts. Both configurable limits were tested with concurrent requests, retry while full and capacity release. Two workers also claimed independent attempts and shared one eligible pending proposal. |
+| Handoff | Section 1 distinguishes the compatibility CLI from the durable API and worker. Updated the full plan, README and investigation guide. |
+
+**Local migration.** Ran `./scripts/dev.ps1 migrate` on the Docker demo.
+Before and after counts were four payments, zero proposals, refunds, cases
+and runs. No hosted database or paid model. The only demonstration of
+shared identity used the existing simulated provider. No production load
+test, external provider integration, browser verification or type-check run.
+
+**Verification.** The initial full pass was 162/162. After the final locking
+change and settings test, the focused command below passed 31 with 81
+deselected. Use the seven-file selection above for the entire safe suite.
+
+```powershell
+./scripts/dev.ps1 test -PytestArgs tests/test_settings.py,tests/test_integration.py,-k,test_run,--tb=short
+```
+
+Final seven-file rerun passed **163 tests**, including 84 PostgreSQL
+integration tests. Zero failed or skipped. Runtime 117.66 seconds. One
+existing Starlette TestClient HTTPX deprecation warning. No new scenario
+run during this follow-up. Stop for owner review before Feature 6.
+
+### Feature 5 — VS Code Copilot correction batch (2026-12-17)
+
+The independent review found gaps after the 163-test run. This entry
+supersedes the earlier assessment that all eight findings were closed.
+Changes are application-only on schema `0006_run_integrity`. No old
+attempts, evidence, proposals or audit history were rewritten.
+
+- `ops_agent/gateway.py`, `worker.py`: compare the stored projection under
+  parent and payment locks before positive dispatch as well as decisions.
+  A changed amount or new candidate blocks creation and reuse. An existing
+  committed effect still takes the recovery path. Invalid decision/reason
+  pairs fail closed. On ineligibility, link a unique relevant stale proposal
+  even if no tool call occurs. Without a target use listed invoices with a
+  pair of payments; multiple stale matches require clarification. No arbitrary
+  customer-wide link. A linked pending record blocks retry until reviewed.
+- `ops_agent/models.py`, `investigations.py`: ORM inserts use the actual
+  database clock for audit events, run creation and deadline, rather than the
+  start of a possibly overlapping authentication transaction. Activity checks
+  the cursor's position after permission filtering. Restart on 409
+  `activity_changed` instead of skipping earlier, newly linked history.
+- `ops_agent/main.py`, `investigations.py`, `review.py`: OpenAPI response
+  models, opt-in filtered proposal pages on both aliases, no per-row receipt
+  lookup on lists, and evidence-reader-only invoice, linked cases and stored
+  fingerprint on detail. The original plain list and human approval boundary
+  are preserved. See [contract](investigations.md).
+- `tests/test_integration.py`: 13 additional cases, including an interrupted
+  positive, stale blockers, overlapping retry and late-linked event pages.
+
+**Verification** (loopback test database, disposable schemas, scripted mocks):
+initial regression selection 10 failed / 10 passed, then focused run 43
+passed. Additional history selection 1 failed / 2 passed before cursor
+validation, then 6 passed. No skips. Final command from the repo root:
+
+```powershell
+$env:PYTHONDONTWRITEBYTECODE='1'
+.\scripts\dev.ps1 test -PytestArgs @('tests\test_health.py','tests\test_settings.py','tests\test_agent.py','tests\test_local_model.py','tests\test_integration.py','tests\test_sft_dataset.py','tests\test_sft_v11.py','--tb=short','-p','no:cacheprovider')
+```
+
+**176 passed, 0 failed, 0 skipped** in 137.90 s (97 integration). One existing
+Starlette HTTPX warning. `scripts/run_scenarios.py` plain and `--agent mock`
+each passed 3/3 under the dev script's `ops_agent_test` override. Generated
+OpenAPI confirmed typed responses and proposal query parameters. Pyright on
+the six changed application modules: 11 initial worker diagnostics, now zero.
+Integration test file still has nine pre-existing optional-value diagnostics
+outside the new tests. No live OIDC, browser, hosted calls, production load,
+training or benchmark verification. Activity ranking cost on long histories
+has not been measured. Historical snapshots are not backfilled.
+
+**Next safe action:** owner review of these changes and the
+[updated API](investigations.md); wait for explicit Feature 6 approval.

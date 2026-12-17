@@ -17,3 +17,18 @@
 - Benchmark held-out families are for final comparison only; never use them
   for training, prompt tuning, or model selection during development.
 - Do not add a UI or fine-tuning until those milestones are requested.
+
+## Handoff and local review workflow
+
+- Read the resume checkpoint in docs/implementation-status.md and the plan
+  in OPS_AGENT_BUILD_GUIDE.md first. Work on one authorized feature at a time.
+  Stop for owner review before starting the next one.
+- Keep the guide, README, status and local journal consistent with changes.
+  Record verification, open risks and the next safe action in the checkpoint.
+  The tracked docs must suffice for a handoff without the private journal.
+
+- For each batch of Codex edits, append a dated entry to the local
+  `CODEX-JOURNAL.md` at the repository root. Create it if missing. List
+  changed files, what changed and why, checks and results, and anything
+  left to review. Keep secrets and connection details out of the journal.
+- Leave staging, commits, and pushes to the owner.

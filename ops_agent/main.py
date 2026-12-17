@@ -11,12 +11,12 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import exists, select, text
-from sqlalchemy.exc import IntegrityError, SQLAlchemyError
+from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session, sessionmaker
 
-from ops_agent import oidc, policy, review
+from ops_agent import investigations, oidc, policy, review
 from ops_agent.actors import (
-    EVIDENCE, HISTORY, PROPOSE, REVIEW, SESSION_COOKIE, Actor, ActorDenied, csrf_token, resolve_actor,
+    EVIDENCE, HISTORY, PROPOSE, REVIEW, SESSION_COOKIE, Actor, ActorDenied, csrf_token, current_login, resolve_actor,
 )
 from ops_agent.database import create_database_engine
 from ops_agent.errors import PolicyRefusal
@@ -73,6 +73,12 @@ class RefundOut(BaseModel):
 
 class ProposalDetail(ProposalOut):
     refund: RefundOut | None = None
+
+
+class ProposalReview(ProposalDetail):
+    invoice_id: uuid.UUID | None = None
+    evidence_version: str | None = None
+    case_ids: list[uuid.UUID] | None = None
 
 
 class ReviewRequest(BaseModel):
@@ -257,22 +263,46 @@ def visible_proposals(actor: Actor):
     return query
 
 
-@app.get("/api/v1/proposals", response_model=list[ProposalOut])
-@app.get("/refund-proposals", response_model=list[ProposalOut])
-def list_proposals(actor: Actor = Depends(require(HISTORY)), session: Session = Depends(get_session)):
-    rows = session.execute(visible_proposals(actor).order_by(RefundProposal.created_at, RefundProposal.id)).all()
-    return [review.proposal_view(session, proposal, payment) for proposal, payment in rows]
+ProposalList = list[ProposalOut] | investigations.Page[ProposalOut]
 
 
-@app.get("/api/v1/proposals/{proposal_id}", response_model=ProposalDetail)
-@app.get("/refund-proposals/{proposal_id}", response_model=ProposalDetail)
+@app.get("/api/v1/proposals", response_model=ProposalList)
+@app.get("/refund-proposals", response_model=ProposalList)
+def list_proposals(proposal_status: Literal["pending", "approved", "rejected", "invalidated"] | None =
+                   Query(None, alias="status"), cursor: str | None = Query(None, max_length=100),
+                   limit: int | None = Query(None, ge=1, le=100), actor: Actor = Depends(require(HISTORY)),
+                   session: Session = Depends(get_session)):
+    query = visible_proposals(actor).order_by(RefundProposal.created_at, RefundProposal.id)
+    if proposal_status is None and cursor is None and limit is None:
+        return [review.proposal_summary(p, payment) for p, payment in session.execute(query)]
+    if proposal_status:
+        query = query.where(RefundProposal.status == proposal_status)
+    if cursor is not None:
+        column, value = investigations.after(cursor, RefundProposal.created_at, RefundProposal.id)
+        query = query.where(column > value)
+    size = limit or 25
+    rows = session.execute(query.limit(size + 1)).all()
+    token = None
+    if len(rows) > size:
+        last = rows[size - 1][0]
+        token = f"{last.created_at.isoformat()}|{last.id}"
+    return {"items": [review.proposal_summary(p, payment) for p, payment in rows[:size]], "next_cursor": token}
+
+
+@app.get("/api/v1/proposals/{proposal_id}", response_model=ProposalReview, response_model_exclude_unset=True)
+@app.get("/refund-proposals/{proposal_id}", response_model=ProposalReview, response_model_exclude_unset=True)
 def get_proposal(proposal_id: uuid.UUID, actor: Actor = Depends(require(HISTORY)),
                  session: Session = Depends(get_session)):
     """Current state, version, decision and receipt; clients use this after a lost response."""
     row = session.execute(visible_proposals(actor).where(RefundProposal.id == proposal_id)).first()
     if row is None:
         raise review.not_found("Proposal")
-    return review.proposal_view(session, *row)
+    proposal, payment = row
+    result = review.proposal_view(session, proposal, payment)
+    if actor.can(EVIDENCE):
+        result.update(invoice_id=payment.invoice_id, evidence_version=proposal.evidence_fingerprint,
+                      case_ids=investigations.proposal_cases(session, actor, proposal_id))
+    return result
 
 
 @app.get("/api/v1/refunds", response_model=list[RefundOut])
@@ -288,39 +318,15 @@ def list_refunds(actor: Actor = Depends(require(HISTORY)), session: Session = De
           responses={200: {"description": "An existing pending proposal for this payment was reused."}})
 @app.post("/refund-proposals", response_model=ProposalCreated, status_code=status.HTTP_201_CREATED,
           responses={200: {"description": "An existing pending proposal for this payment was reused."}})
-def create_proposal(body: ProposalCreate, response: Response, actor: Actor = Depends(require(PROPOSE)),
+def create_proposal(body: ProposalCreate, response: Response, request: Request,
+                    actor: Actor = Depends(require(PROPOSE)),
                     session: Session = Depends(get_session)):
-    locked = review.lock_scoped_payment(session, body.payment_id, actor)
-    if locked is None:
-        raise review.not_found("Payment")
-    payment, invoice = locked
-    decision = policy.evaluate(session, payment, invoice)
-    if not decision.eligible:
-        raise PolicyRefusal(409, decision.reason, decision.message)
-    existing = review.pending_proposal_for(session, payment.id)
-    if existing is None:
-        proposal = RefundProposal(payment_id=payment.id, status="pending", created_by=actor.actor_id,
-                                  evidence_fingerprint=policy.evidence_fingerprint(session, invoice))
-        try:
-            with session.begin_nested():
-                session.add(proposal)
-        except IntegrityError:
-            # Backstop for a writer that bypassed the invoice lock: the partial unique index won.
-            existing = review.pending_proposal_for(session, body.payment_id)
-            if existing is None:
-                raise
-        else:
-            result = review.proposal_view(session, proposal, payment)
-            session.commit()
-            return {**result, "reused": False}
-    stale = review.stale_reason(session, actor, existing, payment, invoice)
-    if stale is not None:
-        raise PolicyRefusal(409, "existing_proposal_stale",
-                            "A pending proposal for this payment can no longer be approved. A reviewer must "
-                            "invalidate it before a new proposal can be created.",
-                            proposal_id=str(existing.id), stale_reason=stale)
-    response.status_code = status.HTTP_200_OK
-    return {**review.proposal_view(session, existing, payment), "reused": True}
+    result = review.propose(session, body.payment_id, actor, request_id(request))
+    if result["reused"]:
+        response.status_code = status.HTTP_200_OK
+    session.commit()
+    return result
+
 
 
 @app.post("/api/v1/proposals/{proposal_id}/approve", response_model=RefundOut)
@@ -350,3 +356,42 @@ def invalidate_proposal(proposal_id: uuid.UUID, body: ReviewRequest, request: Re
                         actor: Actor = Depends(reviewer), session: Session = Depends(get_session)):
     """Human reviewer only. Allowed only when the server finds the proposal stale; records why."""
     return review.invalidate(session, proposal_id, body.expected_version, actor, request_id(request))
+
+
+@app.post("/api/v1/cases", status_code=201, response_model=investigations.CaseCreated)
+def create_case(body: investigations.CaseCreate, actor: Actor = Depends(require(PROPOSE)),
+                session: Session = Depends(get_session)):
+    return investigations.create(session, actor, body)
+
+
+@app.get("/api/v1/cases", response_model=investigations.Page[investigations.CaseSummary])
+def cases(state: investigations.CaseState | None = None, customer_id: uuid.UUID | None = None,
+          since: datetime | None = None, until: datetime | None = None, cursor: str | None = Query(None, max_length=100),
+          limit: int = Query(25, ge=1, le=100), actor: Actor = Depends(require(EVIDENCE)),
+          session: Session = Depends(get_session)):
+    return investigations.queue(session, actor, state=state, customer_id=customer_id, since=since, until=until,
+                                cursor=cursor, limit=limit)
+
+
+@app.get("/api/v1/cases/{case_id}", response_model=investigations.CaseDetail, response_model_exclude_unset=True)
+def case_detail(case_id: uuid.UUID, actor: Actor = Depends(require(EVIDENCE)), session: Session = Depends(get_session)):
+    return investigations.queue(session, actor, case_id=case_id)
+
+
+@app.get("/api/v1/cases/{case_id}/events", response_model=investigations.Page[investigations.ActivityEntry])
+def case_activity(case_id: uuid.UUID, cursor: str | None = Query(None, max_length=100),
+                  limit: int = Query(25, ge=1, le=100), actor: Actor = Depends(require(HISTORY)),
+                  session: Session = Depends(get_session)):
+    return investigations.activity(session, actor, case_id, cursor, limit)
+
+
+@app.post("/api/v1/cases/{case_id}/runs", status_code=202, response_model=investigations.RunAccepted)
+def queue_run(case_id: uuid.UUID, request: Request, body: investigations.RunCreate,
+              actor: Actor = Depends(require(PROPOSE)), session: Session = Depends(get_session)):
+    login = None if actor.local else current_login(request, session)
+    return investigations.enqueue(session, actor, case_id, login, request.app.state.settings)
+
+
+@app.get("/api/v1/runs/{run_id}", response_model=investigations.RunStatus)
+def run_status(run_id: uuid.UUID, actor: Actor = Depends(require(EVIDENCE)), session: Session = Depends(get_session)):
+    return investigations.status(session, actor, run_id)

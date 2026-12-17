@@ -49,6 +49,7 @@ class LoginSession(Base):
 
 
 class Customer(Base):
+    __table_args__ = (UniqueConstraint("workspace_id", "id", name="uq_customer_workspace"),)
     __tablename__ = "customers"
     id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True)
     name: Mapped[str] = mapped_column(String(100), nullable=False)
@@ -128,10 +129,12 @@ class Refund(Base):
 
 
 class AuditEvent(Base):
-    """Append-only record of committed review actions (UPDATE/DELETE blocked by a trigger)."""
+    """Append-only record of investigations and committed review actions (UPDATE/DELETE blocked by a trigger)."""
     __tablename__ = "audit_events"
     id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=uuid.uuid4)
-    occurred_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=func.now())
+    # A request transaction can start before the action it waits for. Timestamp at insert.
+    occurred_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False,
+                                                  default=func.clock_timestamp(), server_default=func.now())
     workspace: Mapped[str] = mapped_column(String(100), nullable=False)
     actor_type: Mapped[str] = mapped_column(String(20), nullable=False)
     actor_id: Mapped[str] = mapped_column(String(200), nullable=False)
@@ -158,3 +161,69 @@ class IdempotencyKey(Base):
     response_status: Mapped[int] = mapped_column(Integer, nullable=False)
     response_body: Mapped[dict] = mapped_column(JSONB, nullable=False)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=func.now())
+
+
+class Case(Base):
+    __tablename__ = "cases"
+    __table_args__ = (
+        ForeignKeyConstraint(["workspace_id", "customer_id"], ["customers.workspace_id", "customers.id"]),
+        Index("ix_case_queue", "workspace_id", "updated_at", "id"),
+    )
+    id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
+    workspace_id: Mapped[str] = mapped_column(String(100))
+    customer_id: Mapped[uuid.UUID]
+    request: Mapped[str] = mapped_column(String(500))
+    created_by: Mapped[str] = mapped_column(String(200))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    version: Mapped[int] = mapped_column(default=1)
+
+
+class Run(Base):
+    __tablename__ = "runs"
+    __table_args__ = (
+        UniqueConstraint("case_id", "attempt", name="uq_run_attempt"),
+        Index("uq_active_run", "case_id", unique=True, postgresql_where=text("state IN ('queued','running')")),
+        Index("ix_run_queue", "state", "created_at"),
+    )
+    id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
+    case_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("cases.id"))
+    actor_id: Mapped[str] = mapped_column(String(200))
+    issuer: Mapped[str | None] = mapped_column(String(512))
+    subject: Mapped[str | None] = mapped_column(String(255))
+    attempt: Mapped[int]
+    provider: Mapped[str] = mapped_column(String(20), default="mock")
+    requested_model: Mapped[str] = mapped_column(String(50), default="scripted-v1")
+    observed_model: Mapped[str | None] = mapped_column(String(50))
+    prompt_version: Mapped[str] = mapped_column(String(50), default="investigation-v1")
+    state: Mapped[str] = mapped_column(String(20), default="queued")
+    decision: Mapped[str | None] = mapped_column(String(30))
+    error_code: Mapped[str | None] = mapped_column(String(64))
+    proposal_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("refund_proposals.id"))
+    blocking_proposal_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("refund_proposals.id"))
+    stale_reason: Mapped[str | None] = mapped_column(String(64))
+    decision_reason: Mapped[str | None] = mapped_column(String(64))
+    lease_token: Mapped[uuid.UUID | None]
+    lease_until: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=func.clock_timestamp(),
+                                                 server_default=func.now())
+    started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    deadline: Mapped[datetime] = mapped_column(DateTime(timezone=True),
+                                             default=text("clock_timestamp() + interval '180 seconds'"),
+                                             server_default=text("now() + interval '180 seconds'"))
+
+
+class ToolEvent(Base):
+    __tablename__ = "tool_events"
+    __table_args__ = (UniqueConstraint("run_id", "call_id", name="uq_run_call"),)
+    run_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("runs.id"), primary_key=True)
+    step: Mapped[int] = mapped_column(primary_key=True)
+    call_id: Mapped[str] = mapped_column(String(80))
+    tool: Mapped[str] = mapped_column(String(32))
+    target: Mapped[uuid.UUID | None]
+    outcome: Mapped[str] = mapped_column(String(20))
+    reason: Mapped[str | None] = mapped_column(String(64))
+    duration_ms: Mapped[int]
+    occurred_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.clock_timestamp())
+    evidence: Mapped[list | None] = mapped_column(JSONB)
