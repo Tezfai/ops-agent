@@ -131,7 +131,9 @@ def agent_propose(engine: Engine, client: TestClient, payment_ids: tuple[uuid.UU
 def approved_duplicate(engine: Engine, client: TestClient, payment_ids: tuple[uuid.UUID, uuid.UUID],
                        model: Model | None = None) -> None:
     proposal = agent_propose(engine, client, payment_ids, model) if model else propose(client, payment_ids[1])
-    response = client.post(f"/refund-proposals/{proposal['id']}/approve")
+    response = client.post(f"/refund-proposals/{proposal['id']}/approve",
+                           json={"expected_version": proposal.get("version", 1)},
+                           headers={"Idempotency-Key": f"scenario-{uuid.uuid4()}"})
     require(response.status_code == 200, "Duplicate approval failed.")
     result = response.json()
     require(result["payment_id"] == str(payment_ids[1]) and result["proposal_id"] == proposal["id"]
@@ -216,6 +218,11 @@ class MockScenarioModel:
 
 
 def main() -> int:
+    # The local model adapter reads SMALL_MODEL* from the environment; ops_agent.database
+    # used to load .env as an import side effect, so keep that behavior for this CLI only.
+    from dotenv import load_dotenv
+
+    load_dotenv(ROOT / ".env")
     parser = argparse.ArgumentParser(description="Run isolated backend and optional agent scenarios.")
     parser.add_argument("--agent", choices=("mock", "live"), help="Exercise the agent with a mocked or live model.")
     parser.add_argument("--scenario", choices=("approved", "separate", "pending"), help="Run one selected scenario.")

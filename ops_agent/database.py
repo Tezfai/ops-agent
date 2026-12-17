@@ -1,22 +1,21 @@
-import os
-from pathlib import Path
-
-from dotenv import load_dotenv
 from sqlalchemy import create_engine, event
 from sqlalchemy.engine import Engine, make_url
 
-load_dotenv(Path(__file__).resolve().parent.parent / ".env")
+from ops_agent.settings import load_settings
+
+CONNECT_TIMEOUT_SECONDS = 5
 
 
 def create_database_engine(url: str | None = None) -> Engine:
-    value = url or os.getenv("DATABASE_URL", "").strip()
+    value = url or load_settings().database_url.reveal()
     if not value:
         raise RuntimeError("DATABASE_URL is not configured.")
     try:
         parsed = make_url(value)
         if parsed.drivername not in ("postgres", "postgresql", "postgresql+psycopg"):
             raise ValueError("Unsupported database driver.")
-        engine = create_engine(parsed.set(drivername="postgresql+psycopg"), hide_parameters=True)
+        engine = create_engine(parsed.set(drivername="postgresql+psycopg"), hide_parameters=True,
+                               pool_pre_ping=True, connect_args={"connect_timeout": CONNECT_TIMEOUT_SECONDS})
     except Exception:
         raise RuntimeError("Invalid database configuration; check DATABASE_URL.") from None
 

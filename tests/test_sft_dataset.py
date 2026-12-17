@@ -1,5 +1,4 @@
 import json
-import os
 import uuid
 
 import pytest
@@ -8,8 +7,19 @@ from sqlalchemy.orm import sessionmaker
 
 from ops_agent.database import create_database_engine
 from ops_agent.main import app
+from ops_agent.settings import database_target, load_settings
 from scripts.generate_sft_dataset import TEMPLATES, replay, scenarios
 from scripts.run_scenarios import isolated_database
+
+
+@pytest.fixture(scope="module")
+def test_database_url():
+    url = load_settings().test_database_url
+    if not url:
+        pytest.skip("Set TEST_DATABASE_URL to a local disposable PostgreSQL database (scripts\\dev.ps1 test).")
+    if database_target(url) != "loopback":
+        pytest.fail("TEST_DATABASE_URL must be a loopback database; tests never write remotely.", pytrace=False)
+    return url.reveal()
 
 
 def test_seeded_generation_and_template_split():
@@ -32,10 +42,8 @@ def test_seeded_generation_and_template_split():
 
 
 @pytest.mark.parametrize("tamper", ["payment", "amount", "proposal_id", "decision", "missing_call"])
-def test_replay_rejects_tampered_demonstrations(tamper):
-    if os.getenv("OPS_AGENT_TEST_USE_DEV_DATABASE") != "1":
-        pytest.skip("Disposable dev/test database opt-in required.")
-    engine = create_database_engine()
+def test_replay_rejects_tampered_demonstrations(tamper, test_database_url):
+    engine = create_database_engine(test_database_url)
     try:
         with isolated_database(engine) as isolated:
             app.state.session_factory = sessionmaker(isolated, expire_on_commit=False)

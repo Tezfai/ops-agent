@@ -7,10 +7,16 @@ from alembic import command
 from alembic.config import Config
 
 
+from ops_agent.migration_errors import MigrationBlocked
+
+
 def main() -> int:
     try:
         config = Config(str(Path(__file__).resolve().parent.parent / "alembic.ini"))
         command.upgrade(config, "head")
+    except MigrationBlocked as exc:
+        print(str(exc), file=sys.stderr)
+        return 1
     except Exception as exc:
         print(f"Migration failed ({type(exc).__name__}); check the database configuration and migration state.", file=sys.stderr)
         return 1

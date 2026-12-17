@@ -10,13 +10,16 @@ from alembic import command
 from alembic.config import Config
 from fastapi.testclient import TestClient
 from sqlalchemy import event, func, inspect, select, text
-from sqlalchemy.exc import IntegrityError, SQLAlchemyError
+from sqlalchemy.exc import DBAPIError, IntegrityError, SQLAlchemyError
 from sqlalchemy.orm import Session, sessionmaker
 
 from ops_agent.database import create_database_engine
 from ops_agent.demo import demo_id
 from ops_agent.main import app
-from ops_agent.models import Customer, Invoice, Payment, Refund, RefundProposal
+from ops_agent.migration_errors import MigrationBlocked
+from ops_agent.models import AuditEvent, Customer, IdempotencyKey, Invoice, Payment, Refund, RefundProposal
+
+HEAD = "0003_review_decisions"
 from ops_agent.seed import seed
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -56,6 +59,8 @@ def database():
 def clear_data(database):
     engine, _ = database
     with Session(engine) as session, session.begin():
+        # audit_events is append-only (row DELETE is blocked); TRUNCATE is the test reset.
+        session.execute(text("TRUNCATE audit_events, idempotency_keys"))
         for model in (Refund, RefundProposal, Payment, Invoice, Customer):
             session.query(model).delete()
         seed(session)
@@ -65,9 +70,11 @@ def clear_data(database):
 def client(database):
     engine, _ = database
     app.state.session_factory = sessionmaker(engine, expire_on_commit=False)
+    app.state.auth_mode = "local_demo"
     with TestClient(app) as test_client:
         yield test_client
     del app.state.session_factory
+    del app.state.auth_mode
 
 
 def refund_count(engine):
@@ -75,8 +82,49 @@ def refund_count(engine):
         return session.scalar(select(func.count()).select_from(Refund))
 
 
+def pending_count(engine):
+    with Session(engine) as session:
+        return session.scalar(select(func.count()).select_from(RefundProposal)
+                              .where(RefundProposal.status == "pending"))
+
+
+def add_capture(engine, name, day, status="captured", invoice="duplicate-invoice"):
+    with Session(engine) as session, session.begin():
+        session.add(Payment(id=demo_id(name), invoice_id=demo_id(invoice), amount_cents=2900, currency="CAD",
+                            payment_method="demo-card", status=status,
+                            captured_at=datetime(2026, 1, day, 12, tzinfo=timezone.utc)))
+
+
 def create_proposal(client, payment):
     return client.post("/refund-proposals", json={"payment_id": str(payment)})
+
+
+def approve(client, proposal_id, version=1, key=None, **extra):
+    return client.post(f"/refund-proposals/{proposal_id}/approve",
+                       json={"expected_version": version, **extra},
+                       headers={"Idempotency-Key": key or f"test-{uuid.uuid4()}"})
+
+
+def reject(client, proposal_id, version=1, reason="not_a_duplicate", **extra):
+    return client.post(f"/refund-proposals/{proposal_id}/reject",
+                       json={"expected_version": version, "reason": reason, **extra})
+
+
+def invalidate(client, proposal_id, version=1):
+    return client.post(f"/refund-proposals/{proposal_id}/invalidate", json={"expected_version": version})
+
+
+def audit_rows(engine, proposal_id=None):
+    query = select(AuditEvent).order_by(AuditEvent.occurred_at, AuditEvent.id)
+    if proposal_id is not None:
+        query = query.where(AuditEvent.target_id == uuid.UUID(str(proposal_id)))
+    with Session(engine) as session:
+        return session.scalars(query).all()
+
+
+def key_count(engine):
+    with Session(engine) as session:
+        return session.scalar(select(func.count()).select_from(IdempotencyKey))
 
 
 def test_migration_and_repeatable_seed(database):
@@ -109,8 +157,8 @@ def test_end_to_end_and_replay(database, client):
     assert proposal.json()["status"] == "pending"
     assert refund_count(engine) == 0
     assert client.get("/refunds").json() == []
-    url = f"/refund-proposals/{proposal.json()['id']}/approve"
-    approval = client.post(url)
+    key = f"e2e-{uuid.uuid4()}"
+    approval = approve(client, proposal.json()["id"], key=key)
     assert approval.status_code == 200
     assert approval.json()["payment_id"] == str(duplicate)
     assert approval.json()["amount_cents"] == 2900
@@ -121,8 +169,9 @@ def test_end_to_end_and_replay(database, client):
     with Session(engine) as session, session.begin():
         seed(session)
     assert refund_count(engine) == 1
-    replay = client.post(url)
+    replay = approve(client, proposal.json()["id"], key=key)
     assert replay.status_code == 200
+    assert replay.headers["Idempotent-Replayed"] == "true"
     assert replay.json() == approval.json()
     assert refund_count(engine) == 1
 
@@ -134,54 +183,70 @@ def test_separate_invoices_and_original_are_ineligible(database, client):
     assert refund_count(engine) == 0
 
 
-def test_distinct_proposals_and_concurrent_approval(database, client):
+def test_concurrent_proposal_creation_reuses_one_pending(database, client):
     engine, _ = database
-    proposal_ids = [create_proposal(client, demo_id("duplicate-payment")).json()["id"] for _ in range(2)]
     barrier = Barrier(2)
 
-    def approve(proposal_id):
+    def propose():
         with TestClient(app) as concurrent_client:
             barrier.wait(timeout=10)
-            response = concurrent_client.post(f"/refund-proposals/{proposal_id}/approve")
+            response = concurrent_client.post("/refund-proposals",
+                                              json={"payment_id": str(demo_id("duplicate-payment"))})
             return response.status_code, response.json()
 
     with ThreadPoolExecutor(max_workers=2) as executor:
-        results = list(executor.map(approve, proposal_ids))
-    assert sorted(code for code, _ in results) == [200, 409]
-    assert refund_count(engine) == 1
-    winner = next(body for code, body in results if code == 200)
-    assert client.post(f"/refund-proposals/{winner['proposal_id']}/approve").json() == winner
+        results = [future.result() for future in [executor.submit(propose) for _ in range(2)]]
+    assert sorted(code for code, _ in results) == [200, 201]
+    assert {body["id"] for _, body in results} == {results[0][1]["id"]}
+    assert {code: body["reused"] for code, body in results} == {201: False, 200: True}
+    assert pending_count(engine) == 1
+    assert refund_count(engine) == 0
+    replay = create_proposal(client, demo_id("duplicate-payment"))
+    assert replay.status_code == 200 and replay.json()["id"] == results[0][1]["id"]
+    assert pending_count(engine) == 1
 
 
 def test_concurrent_replay_of_same_proposal(database, client):
     engine, _ = database
     proposal = create_proposal(client, demo_id("duplicate-payment")).json()
     barrier = Barrier(2)
+    key = f"concurrent-{uuid.uuid4()}"
 
-    def approve():
+    def approve_once():
         with TestClient(app) as concurrent_client:
             barrier.wait(timeout=10)
-            response = concurrent_client.post(f"/refund-proposals/{proposal['id']}/approve")
+            response = approve(concurrent_client, proposal["id"], key=key)
             return response.status_code, response.json()
 
     with ThreadPoolExecutor(max_workers=2) as executor:
-        futures = [executor.submit(approve) for _ in range(2)]
+        futures = [executor.submit(approve_once) for _ in range(2)]
         results = [future.result() for future in futures]
     assert [code for code, _ in results] == [200, 200]
     assert results[0][1] == results[1][1]
     assert refund_count(engine) == 1
 
 
-def test_database_unique_constraint(database, client):
+def test_database_unique_constraints(database, client):
     engine, _ = database
-    ids = [create_proposal(client, demo_id("duplicate-payment")).json()["id"] for _ in range(2)]
-    assert client.post(f"/refund-proposals/{ids[0]}/approve").status_code == 200
+    first = create_proposal(client, demo_id("duplicate-payment")).json()["id"]
     with pytest.raises(IntegrityError):
         with Session(engine) as session, session.begin():
-            session.add(Refund(
-                payment_id=demo_id("duplicate-payment"), proposal_id=uuid.UUID(ids[1]),
-                amount_cents=2900, currency="CAD",
-            ))
+            session.add(RefundProposal(payment_id=demo_id("duplicate-payment"), status="pending"))
+            session.flush()
+    assert pending_count(engine) == 1
+    assert approve(client, first).status_code == 200
+    # Once the first is approved, a competing pending proposal can exist but can never be refunded.
+    competing_id = uuid.uuid4()
+    with Session(engine) as session, session.begin():
+        session.add(RefundProposal(id=competing_id, payment_id=demo_id("duplicate-payment"), status="pending",
+                                   evidence_fingerprint="0" * 64))
+    response = approve(client, competing_id)
+    assert response.status_code == 409
+    assert response.json()["reason"] == "payment_already_refunded"
+    with pytest.raises(IntegrityError):
+        with Session(engine) as session, session.begin():
+            session.add(Refund(payment_id=demo_id("duplicate-payment"), proposal_id=competing_id,
+                               amount_cents=2900, currency="CAD"))
             session.flush()
     assert refund_count(engine) == 1
 
@@ -201,7 +266,7 @@ def test_other_customer_is_not_visible_or_mutable(database, client):
         session.add(RefundProposal(id=proposal_id, payment_id=payment_id, status="pending"))
     assert str(payment_id) not in [payment["id"] for payment in client.get("/payments").json()]
     assert create_proposal(client, payment_id).status_code == 404
-    assert client.post(f"/refund-proposals/{proposal_id}/approve").status_code == 404
+    assert approve(client, proposal_id).status_code == 404
     assert client.get("/refund-proposals").json() == []
     assert client.get("/refunds").json() == []
     assert refund_count(engine) == 0
@@ -213,7 +278,7 @@ def test_approval_rechecks_payment_data(database, client):
     with Session(engine) as session, session.begin():
         payment = session.get(Payment, demo_id("duplicate-payment"))
         payment.payment_method = "different-card"
-    assert client.post(f"/refund-proposals/{proposal['id']}/approve").status_code == 409
+    assert approve(client, proposal['id']).status_code == 409
     assert refund_count(engine) == 0
 
 
@@ -242,10 +307,463 @@ def test_approval_is_atomic_on_database_failure(database, client):
 
     event.listen(Refund, "before_insert", reject_refund)
     try:
-        response = client.post(f"/refund-proposals/{proposal_id}/approve")
+        response = approve(client, proposal_id)
     finally:
         event.remove(Refund, "before_insert", reject_refund)
     assert response.status_code == 503
     assert "sensitive test detail" not in response.text
     assert refund_count(engine) == 0
     assert client.get("/refund-proposals").json()[0]["status"] == "pending"
+
+
+def test_readiness_tracks_real_schema_revision(database, client):
+    engine, _ = database
+    ready = client.get("/health/ready")
+    assert ready.status_code == 200
+    head = ready.json()["schema_revision"]
+    with engine.begin() as connection:
+        connection.execute(text("UPDATE alembic_version SET version_num = '0000_not_head'"))
+    try:
+        stale = client.get("/health/ready")
+        assert stale.status_code == 503
+        assert stale.json()["reason"] == "schema_not_at_head"
+    finally:
+        with engine.begin() as connection:
+            connection.execute(text("UPDATE alembic_version SET version_num = :head"), {"head": head})
+    assert client.get("/health/live").status_code == 200
+
+
+# --- Feature 3: manual review, one pending proposal, stale evidence, rollback, migration 0002 ---
+
+def test_three_successful_captures_require_manual_review(database, client):
+    engine, _ = database
+    add_capture(engine, "third-capture", 3)
+    for name in ("original-payment", "duplicate-payment", "third-capture"):
+        response = create_proposal(client, demo_id(name))
+        assert response.status_code == 409
+        assert response.json()["reason"] == "manual_review_multiple_captures"
+        assert "manual review" in response.json()["detail"]
+    with Session(engine) as session:
+        assert session.scalar(select(func.count()).select_from(RefundProposal)) == 0
+    assert refund_count(engine) == 0
+
+
+def test_failed_attempt_does_not_count_as_a_third_capture(database, client):
+    engine, _ = database
+    add_capture(engine, "failed-retry", 3, status="failed")
+    response = create_proposal(client, demo_id("duplicate-payment"))
+    assert response.status_code == 201
+    assert response.json()["reused"] is False
+    failed = create_proposal(client, demo_id("failed-retry"))
+    assert failed.status_code == 409 and failed.json()["reason"] == "payment_not_captured"
+
+
+@pytest.mark.parametrize("name,reason", [
+    ("original-payment", "no_matching_earlier_capture"),
+    ("legitimate-payment-a", "no_matching_earlier_capture"),
+])
+def test_two_capture_refusals_have_reason_codes(database, client, name, reason):
+    response = create_proposal(client, demo_id(name))
+    assert response.status_code == 409
+    assert response.json()["reason"] == reason
+
+
+def test_approval_refused_when_third_capture_appears_after_proposal(database, client):
+    engine, _ = database
+    proposal = create_proposal(client, demo_id("duplicate-payment")).json()
+    add_capture(engine, "late-capture", 5)
+    response = approve(client, proposal['id'])
+    assert response.status_code == 409
+    assert response.json()["reason"] == "manual_review_multiple_captures"
+    assert "Refresh the case" in response.json()["detail"]
+    assert refund_count(engine) == 0
+    assert pending_count(engine) == 1
+
+
+def test_approval_refused_when_evidence_changes_but_stays_eligible(database, client):
+    engine, _ = database
+    proposal = create_proposal(client, demo_id("duplicate-payment")).json()
+    with Session(engine) as session, session.begin():
+        session.get(Payment, demo_id("original-payment")).captured_at = datetime(2026, 1, 1, 6, tzinfo=timezone.utc)
+    response = approve(client, proposal['id'])
+    assert response.status_code == 409
+    assert response.json()["reason"] == "proposal_stale"
+    assert refund_count(engine) == 0
+    # The stale proposal is neither reused nor silently replaced.
+    again = create_proposal(client, demo_id("duplicate-payment"))
+    assert again.status_code == 409
+    assert again.json()["reason"] == "existing_proposal_stale"
+    assert pending_count(engine) == 1
+
+
+def test_approval_replay_survives_later_evidence_changes(database, client):
+    engine, _ = database
+    proposal = create_proposal(client, demo_id("duplicate-payment")).json()
+    key = f"replay-{uuid.uuid4()}"
+    approval = approve(client, proposal['id'], key=key)
+    assert approval.status_code == 200
+    add_capture(engine, "post-refund-capture", 6)
+    replay = approve(client, proposal['id'], key=key)
+    assert replay.status_code == 200
+    assert replay.headers["Idempotent-Replayed"] == "true"
+    assert replay.json() == approval.json()
+    # A different key is a new decision on an already approved proposal: refused, still one refund.
+    other_key = approve(client, proposal['id'], key=f"other-{uuid.uuid4()}")
+    assert other_key.status_code == 409
+    assert other_key.json()["reason"] == "proposal_not_pending"
+    assert other_key.json()["status"] == "approved"
+    assert refund_count(engine) == 1
+    refused = create_proposal(client, demo_id("duplicate-payment"))
+    assert refused.status_code == 409
+
+
+def test_failure_after_ledger_insert_rolls_back_everything(database, client):
+    engine, _ = database
+    proposal_id = create_proposal(client, demo_id("duplicate-payment")).json()["id"]
+
+    def fail_after_insert(mapper, connection, target):
+        raise SQLAlchemyError("injected failure after refund insert")
+
+    event.listen(Refund, "after_insert", fail_after_insert)
+    try:
+        response = approve(client, proposal_id)
+    finally:
+        event.remove(Refund, "after_insert", fail_after_insert)
+    assert response.status_code == 503
+    assert "injected" not in response.text
+    assert refund_count(engine) == 0
+    assert pending_count(engine) == 1
+    assert approve(client, proposal_id).status_code == 200
+    assert refund_count(engine) == 1
+
+
+def test_failed_proposal_insert_leaves_no_proposal(database, client):
+    engine, _ = database
+
+    def fail_after_insert(mapper, connection, target):
+        raise SQLAlchemyError("injected failure after proposal insert")
+
+    event.listen(RefundProposal, "after_insert", fail_after_insert)
+    try:
+        response = create_proposal(client, demo_id("duplicate-payment"))
+    finally:
+        event.remove(RefundProposal, "after_insert", fail_after_insert)
+    assert response.status_code == 503
+    assert pending_count(engine) == 0
+
+
+def migrate(engine, config, target):
+    with engine.begin() as connection:
+        config.attributes["connection"] = connection
+        if target == "head":
+            command.upgrade(config, "head")
+        else:
+            command.downgrade(config, target)
+
+
+def test_migration_0002_reports_conflicts_without_changing_records(database, client):
+    engine, config = database
+    migrate(engine, config, "0001_simulated_refunds")
+    legacy_ids = [uuid.uuid4(), uuid.uuid4()]
+    try:
+        with engine.begin() as connection:
+            for proposal_id in legacy_ids:
+                connection.execute(text("INSERT INTO refund_proposals (id, payment_id, status) "
+                                        "VALUES (:id, :payment, 'pending')"),
+                                   {"id": proposal_id, "payment": demo_id("duplicate-payment")})
+        with pytest.raises(MigrationBlocked) as blocked:
+            migrate(engine, config, "head")
+        assert str(demo_id("duplicate-payment")) in str(blocked.value)
+        assert "No records were changed" in str(blocked.value)
+        with engine.connect() as connection:
+            assert connection.execute(text("SELECT version_num FROM alembic_version")).scalar_one() \
+                == "0001_simulated_refunds"
+            assert connection.execute(text("SELECT count(*) FROM refund_proposals WHERE status = 'pending'")) \
+                .scalar_one() == 2
+            columns = {column["name"] for column in inspect(connection).get_columns("refund_proposals")}
+            assert "evidence_fingerprint" not in columns
+        # Simulate the owner's decision: keep the first proposal.
+        with engine.begin() as connection:
+            connection.execute(text("DELETE FROM refund_proposals WHERE id = :id"), {"id": legacy_ids[1]})
+        migrate(engine, config, "head")
+    finally:
+        with engine.connect() as connection:
+            revision = connection.execute(text("SELECT version_num FROM alembic_version")).scalar_one()
+        if revision != HEAD:
+            with engine.begin() as connection:
+                connection.execute(text("DELETE FROM refund_proposals"))
+            migrate(engine, config, "head")
+    # A pre-0002 proposal has no fingerprint: fail closed, require invalidation and a fresh proposal.
+    with Session(engine) as session:
+        assert session.get(RefundProposal, legacy_ids[0]).evidence_fingerprint is None
+    response = approve(client, legacy_ids[0])
+    assert response.status_code == 409
+    assert response.json()["reason"] == "proposal_requires_fresh_review"
+    reuse = create_proposal(client, demo_id("duplicate-payment"))
+    assert reuse.status_code == 409 and reuse.json()["reason"] == "existing_proposal_stale"
+    assert reuse.json()["stale_reason"] == "proposal_requires_fresh_review"
+    invalidated = invalidate(client, legacy_ids[0])
+    assert invalidated.status_code == 200
+    assert invalidated.json()["decision_reason"] == "proposal_requires_fresh_review"
+    fresh = create_proposal(client, demo_id("duplicate-payment"))
+    assert fresh.status_code == 201
+    assert approve(client, fresh.json()["id"]).status_code == 200
+    assert refund_count(engine) == 1
+
+
+# --- Feature 3b: reject, invalidate, expected version, idempotency, audit, fail-closed legacy ---
+
+REVIEWER = "local-demo:reviewer"
+
+
+def proposal_state(engine, proposal_id):
+    with Session(engine) as session:
+        proposal = session.get(RefundProposal, uuid.UUID(str(proposal_id)))
+        return proposal.status, proposal.version, proposal.decision_reason, proposal.decided_by
+
+
+def test_reject_preserves_record_and_allows_a_fresh_qualifying_proposal(database, client):
+    engine, _ = database
+    first = create_proposal(client, demo_id("duplicate-payment")).json()
+    assert first["version"] == 1
+    bad_reason = reject(client, first["id"], reason="because-i-said-so")
+    assert bad_reason.status_code == 422
+    rejected = reject(client, first["id"], reason="insufficient_evidence")
+    assert rejected.status_code == 200
+    body = rejected.json()
+    assert (body["status"], body["version"], body["decision_reason"], body["decided_by"]) == (
+        "rejected", 2, "insufficient_evidence", REVIEWER)
+    assert body["refund"] is None and refund_count(engine) == 0
+    events = audit_rows(engine, first["id"])
+    assert [(e.action, e.actor_id, e.outcome, e.details["reason"], e.details["to_version"]) for e in events] == [
+        ("proposal_rejected", REVIEWER, "committed", "insufficient_evidence", 2)]
+    again = reject(client, first["id"], version=2)
+    assert again.status_code == 409 and again.json()["reason"] == "proposal_not_pending"
+    assert again.json()["decided_by"] == REVIEWER
+    assert approve(client, first["id"], version=2).json()["reason"] == "proposal_not_pending"
+    fresh = create_proposal(client, demo_id("duplicate-payment"))
+    assert fresh.status_code == 201 and fresh.json()["id"] != first["id"]
+    assert proposal_state(engine, first["id"]) == ("rejected", 2, "insufficient_evidence", REVIEWER)
+    assert client.get(f"/refund-proposals/{first['id']}").json()["status"] == "rejected"
+
+
+def test_stale_proposal_recovery_through_invalidation(database, client):
+    engine, _ = database
+    stale = create_proposal(client, demo_id("duplicate-payment")).json()
+    still_valid = invalidate(client, stale["id"])
+    assert still_valid.status_code == 409 and still_valid.json()["reason"] == "proposal_still_valid"
+    with Session(engine) as session, session.begin():
+        session.get(Payment, demo_id("original-payment")).captured_at = datetime(2026, 1, 1, 6, tzinfo=timezone.utc)
+    assert approve(client, stale["id"]).json()["reason"] == "proposal_stale"
+    blocked = create_proposal(client, demo_id("duplicate-payment"))
+    assert blocked.status_code == 409 and blocked.json()["proposal_id"] == stale["id"]
+    wrong_version = invalidate(client, stale["id"], version=7)
+    assert wrong_version.status_code == 409 and wrong_version.json()["reason"] == "proposal_version_mismatch"
+    invalidated = invalidate(client, stale["id"])
+    assert invalidated.status_code == 200
+    assert (invalidated.json()["status"], invalidated.json()["decision_reason"]) == ("invalidated", "proposal_stale")
+    assert [e.action for e in audit_rows(engine, stale["id"])] == ["proposal_invalidated"]
+    fresh = create_proposal(client, demo_id("duplicate-payment"))
+    assert fresh.status_code == 201 and fresh.json()["reused"] is False
+    assert approve(client, fresh.json()["id"]).status_code == 200
+    assert refund_count(engine) == 1
+    assert proposal_state(engine, stale["id"])[:3] == ("invalidated", 2, "proposal_stale")
+
+
+def test_invalidation_does_not_create_a_proposal_when_evidence_no_longer_qualifies(database, client):
+    engine, _ = database
+    stale = create_proposal(client, demo_id("duplicate-payment")).json()
+    add_capture(engine, "third-capture", 4)
+    invalidated = invalidate(client, stale["id"])
+    assert invalidated.json()["decision_reason"] == "manual_review_multiple_captures"
+    retry = create_proposal(client, demo_id("duplicate-payment"))
+    assert retry.status_code == 409 and retry.json()["reason"] == "manual_review_multiple_captures"
+    assert pending_count(engine) == 0
+
+
+def test_expected_version_and_request_shape_are_enforced(database, client):
+    engine, _ = database
+    proposal = create_proposal(client, demo_id("duplicate-payment")).json()
+    mismatch = approve(client, proposal["id"], version=2)
+    assert mismatch.status_code == 409
+    assert (mismatch.json()["reason"], mismatch.json()["version"]) == ("proposal_version_mismatch", 1)
+    url = f"/refund-proposals/{proposal['id']}/approve"
+    assert client.post(url, json={"expected_version": 1}).json()["reason"] == "idempotency_key_required"
+    assert client.post(url, json={"expected_version": 1}, headers={"Idempotency-Key": "short"}).status_code == 422
+    assert client.post(url, headers={"Idempotency-Key": "missing-body-key"}).status_code == 422
+    spoofed = approve(client, proposal["id"], actor_id="someone-else", role="admin")
+    assert spoofed.status_code == 422
+    assert refund_count(engine) == 0 and key_count(engine) == 0 and audit_rows(engine) == []
+
+
+def test_idempotency_key_replays_and_rejects_changed_requests(database, client):
+    engine, _ = database
+    add_capture(engine, "duplicate-on-a", 5, invoice="legitimate-invoice-a")
+    first = create_proposal(client, demo_id("duplicate-payment")).json()
+    second = create_proposal(client, demo_id("duplicate-on-a")).json()
+    key = f"review-{uuid.uuid4()}"
+    receipt = approve(client, first["id"], key=key)
+    assert receipt.status_code == 200 and receipt.headers["Idempotent-Replayed"] == "false"
+    changed_version = approve(client, first["id"], version=2, key=key)
+    assert changed_version.status_code == 409 and changed_version.json()["reason"] == "idempotency_key_reused"
+    other_proposal = approve(client, second["id"], key=key)
+    assert other_proposal.status_code == 409 and other_proposal.json()["reason"] == "idempotency_key_reused"
+    assert proposal_state(engine, second["id"])[0] == "pending"
+    replay = approve(client, first["id"], key=key)
+    assert replay.status_code == 200 and replay.json() == receipt.json()
+    assert replay.headers["Idempotent-Replayed"] == "true"
+    assert refund_count(engine) == 1 and key_count(engine) == 1
+    assert [e.action for e in audit_rows(engine)] == ["proposal_approved"]
+    detail = client.get(f"/refund-proposals/{first['id']}").json()
+    assert detail["refund"] == receipt.json() and detail["version"] == 2
+
+
+def test_concurrent_approvals_with_different_keys_refund_once(database, client):
+    engine, _ = database
+    proposal = create_proposal(client, demo_id("duplicate-payment")).json()
+    barrier = Barrier(2)
+
+    def approve_once(key):
+        with TestClient(app) as concurrent_client:
+            barrier.wait(timeout=10)
+            response = approve(concurrent_client, proposal["id"], key=key)
+            return response.status_code, response.json()
+
+    with ThreadPoolExecutor(max_workers=2) as executor:
+        results = list(executor.map(approve_once, [f"a-{uuid.uuid4()}", f"b-{uuid.uuid4()}"]))
+    assert sorted(code for code, _ in results) == [200, 409]
+    assert next(body for code, body in results if code == 409)["reason"] == "proposal_not_pending"
+    assert refund_count(engine) == 1 and key_count(engine) == 1
+    assert [e.action for e in audit_rows(engine)] == ["proposal_approved"]
+
+
+@pytest.mark.parametrize("attempt", range(5))
+def test_approve_versus_reject_race_has_one_outcome(database, client, attempt):
+    engine, _ = database
+    proposal = create_proposal(client, demo_id("duplicate-payment")).json()
+    barrier = Barrier(2)
+
+    def act(action):
+        with TestClient(app) as concurrent_client:
+            barrier.wait(timeout=10)
+            response = (approve(concurrent_client, proposal["id"]) if action == "approve"
+                        else reject(concurrent_client, proposal["id"]))
+            return action, response.status_code, response.json()
+
+    with ThreadPoolExecutor(max_workers=2) as executor:
+        results = list(executor.map(act, ["approve", "reject"]))
+    winners = [action for action, code, _ in results if code == 200]
+    losers = [body["reason"] for _, code, body in results if code == 409]
+    assert len(winners) == 1 and losers == ["proposal_not_pending"]
+    status_, version, _, _ = proposal_state(engine, proposal["id"])
+    assert version == 2
+    if winners == ["approve"]:
+        assert status_ == "approved" and refund_count(engine) == 1
+    else:
+        assert status_ == "rejected" and refund_count(engine) == 0
+    assert [e.action for e in audit_rows(engine)] == [f"proposal_{status_}"]
+
+
+def test_failed_audit_insert_rolls_back_the_approval(database, client):
+    engine, _ = database
+    proposal = create_proposal(client, demo_id("duplicate-payment")).json()
+    key = f"rollback-{uuid.uuid4()}"
+
+    def fail_after_audit(mapper, connection, target):
+        raise SQLAlchemyError("injected audit failure")
+
+    event.listen(AuditEvent, "after_insert", fail_after_audit)
+    try:
+        failed = approve(client, proposal["id"], key=key)
+    finally:
+        event.remove(AuditEvent, "after_insert", fail_after_audit)
+    assert failed.status_code == 503 and "injected" not in failed.text
+    assert refund_count(engine) == 0 and key_count(engine) == 0 and audit_rows(engine) == []
+    assert proposal_state(engine, proposal["id"]) == ("pending", 1, None, None)
+    retry = approve(client, proposal["id"], key=key)
+    assert retry.status_code == 200 and retry.headers["Idempotent-Replayed"] == "false"
+    assert refund_count(engine) == 1 and len(audit_rows(engine)) == 1
+
+
+def test_failed_audit_insert_rolls_back_the_rejection(database, client):
+    engine, _ = database
+    proposal = create_proposal(client, demo_id("duplicate-payment")).json()
+
+    def fail_after_audit(mapper, connection, target):
+        raise SQLAlchemyError("injected audit failure")
+
+    event.listen(AuditEvent, "after_insert", fail_after_audit)
+    try:
+        failed = reject(client, proposal["id"])
+    finally:
+        event.remove(AuditEvent, "after_insert", fail_after_audit)
+    assert failed.status_code == 503
+    assert proposal_state(engine, proposal["id"]) == ("pending", 1, None, None)
+    assert audit_rows(engine) == []
+
+
+def test_audit_events_are_append_only(database, client):
+    engine, _ = database
+    proposal = create_proposal(client, demo_id("duplicate-payment")).json()
+    assert reject(client, proposal["id"]).status_code == 200
+    for statement in ("UPDATE audit_events SET actor_id = 'tampered'", "DELETE FROM audit_events"):
+        with pytest.raises(DBAPIError, match="append-only"):
+            with engine.begin() as connection:
+                connection.execute(text(statement))
+    assert [e.actor_id for e in audit_rows(engine)] == [REVIEWER]
+
+
+def test_client_cannot_choose_actor_or_request_id(database, client):
+    engine, _ = database
+    proposal = create_proposal(client, demo_id("duplicate-payment")).json()
+    response = client.post(f"/refund-proposals/{proposal['id']}/reject",
+                           json={"expected_version": 1, "reason": "other"},
+                           headers={"X-Actor-Id": "mallory", "X-Role": "admin", "X-Request-ID": "client-chosen"})
+    assert response.status_code == 200 and response.json()["decided_by"] == REVIEWER
+    assert response.headers["X-Request-ID"] != "client-chosen"
+    [audit] = audit_rows(engine)
+    assert (audit.actor_id, audit.actor_type, audit.workspace) == (REVIEWER, "human", "local-demo")
+    assert audit.correlation_id == response.headers["X-Request-ID"]
+
+
+def test_review_actions_fail_closed_without_local_demo_auth(database, client):
+    engine, _ = database
+    proposal = create_proposal(client, demo_id("duplicate-payment")).json()
+    app.state.auth_mode = "oidc"
+    try:
+        for response in (approve(client, proposal["id"]), reject(client, proposal["id"]),
+                         invalidate(client, proposal["id"])):
+            assert response.status_code == 401
+            assert response.json()["reason"] == "authentication_required"
+    finally:
+        app.state.auth_mode = "local_demo"
+    assert proposal_state(engine, proposal["id"]) == ("pending", 1, None, None)
+    assert refund_count(engine) == 0 and audit_rows(engine) == []
+
+
+def test_legacy_approved_receipt_is_preserved(database, client):
+    engine, _ = database
+    legacy_id, refund_id = uuid.uuid4(), uuid.uuid4()
+    with Session(engine) as session, session.begin():
+        session.add(RefundProposal(id=legacy_id, payment_id=demo_id("duplicate-payment"), status="approved"))
+        session.flush()
+        session.add(Refund(id=refund_id, proposal_id=legacy_id, payment_id=demo_id("duplicate-payment"),
+                           amount_cents=2900, currency="CAD"))
+    detail = client.get(f"/refund-proposals/{legacy_id}")
+    assert detail.status_code == 200
+    assert detail.json()["refund"]["id"] == str(refund_id)
+    assert (detail.json()["version"], detail.json()["decided_by"]) == (1, None)
+    again = approve(client, legacy_id)
+    assert again.status_code == 409 and again.json()["reason"] == "proposal_not_pending"
+    assert [refund["id"] for refund in client.get("/refunds").json()] == [str(refund_id)]
+
+
+def test_downgrade_refuses_to_drop_review_states(database, client):
+    engine, config = database
+    proposal = create_proposal(client, demo_id("duplicate-payment")).json()
+    assert reject(client, proposal["id"]).status_code == 200
+    with pytest.raises(MigrationBlocked, match="rejected or invalidated"):
+        migrate(engine, config, "0002_one_pending_proposal")
+    with engine.connect() as connection:
+        assert connection.execute(text("SELECT version_num FROM alembic_version")).scalar_one() == HEAD
+    assert proposal_state(engine, proposal["id"])[0] == "rejected"

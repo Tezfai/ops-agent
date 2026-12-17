@@ -1,0 +1,212 @@
+"""Human review transactions: approve, reject and invalidate refund proposals.
+
+Each action runs in one transaction that locks invoice -> payment -> proposal
+(the same order as proposal creation), checks the expected version, changes
+state, appends an audit event and, for approval, stores the idempotent receipt.
+Nothing is committed unless all of it is.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import re
+import uuid
+from dataclasses import dataclass
+from datetime import datetime, timezone
+
+from sqlalchemy import select
+from sqlalchemy.exc import IntegrityError
+from sqlalchemy.orm import Session
+
+from ops_agent import policy
+from ops_agent.actors import Actor
+from ops_agent.demo import DEMO_CUSTOMER_ID
+from ops_agent.errors import PolicyRefusal
+from ops_agent.models import AuditEvent, IdempotencyKey, Invoice, Payment, Refund, RefundProposal
+
+APPROVE_OPERATION = "approve_refund_proposal"
+REJECTION_REASONS = ("not_a_duplicate", "insufficient_evidence", "customer_withdrew", "other")
+IDEMPOTENCY_KEY_PATTERN = re.compile(r"^[A-Za-z0-9._:-]{8,200}$")
+
+
+def not_found(kind: str) -> PolicyRefusal:
+    return PolicyRefusal(404, "not_found", f"{kind} not found.")
+
+
+def lock_scoped_payment(session: Session, payment_id: uuid.UUID) -> tuple[Payment, Invoice] | None:
+    """Lock invoice, then payment, re-reading both. Every writer uses this order.
+
+    The invoice is the serialization point because eligibility depends on sibling
+    payments. Scope is checked before anything is locked or returned, so a payment
+    outside the caller's scope is indistinguishable from a missing one.
+    """
+    invoice_id = session.scalar(
+        select(Payment.invoice_id).join(Invoice)
+        .where(Payment.id == payment_id, Invoice.customer_id == DEMO_CUSTOMER_ID)
+    )
+    if invoice_id is None:
+        return None
+    invoice = session.scalar(
+        select(Invoice).where(Invoice.id == invoice_id, Invoice.customer_id == DEMO_CUSTOMER_ID)
+        .with_for_update().execution_options(populate_existing=True)
+    )
+    payment = session.scalar(
+        select(Payment).where(Payment.id == payment_id, Payment.invoice_id == invoice_id)
+        .with_for_update().execution_options(populate_existing=True)
+    )
+    if invoice is None or payment is None:
+        return None
+    return payment, invoice
+
+
+def pending_proposal_for(session: Session, payment_id: uuid.UUID) -> RefundProposal | None:
+    return session.scalar(
+        select(RefundProposal).where(RefundProposal.payment_id == payment_id, RefundProposal.status == "pending")
+        .with_for_update().execution_options(populate_existing=True)
+    )
+
+
+@dataclass(frozen=True)
+class Locked:
+    proposal: RefundProposal
+    payment: Payment
+    invoice: Invoice
+
+
+def lock_proposal(session: Session, proposal_id: uuid.UUID) -> Locked:
+    payment_id = session.scalar(
+        select(RefundProposal.payment_id).join(Payment).join(Invoice)
+        .where(RefundProposal.id == proposal_id, Invoice.customer_id == DEMO_CUSTOMER_ID)
+    )
+    locked = lock_scoped_payment(session, payment_id) if payment_id is not None else None
+    proposal = session.scalar(
+        select(RefundProposal).where(RefundProposal.id == proposal_id)
+        .with_for_update().execution_options(populate_existing=True)
+    ) if locked is not None else None
+    if locked is None or proposal is None:
+        raise not_found("Proposal")
+    return Locked(proposal, *locked)
+
+
+def refund_receipt(refund: Refund) -> dict:
+    return {"id": str(refund.id), "proposal_id": str(refund.proposal_id), "payment_id": str(refund.payment_id),
+            "amount_cents": refund.amount_cents, "currency": refund.currency}
+
+
+def proposal_view(session: Session, proposal: RefundProposal, payment: Payment) -> dict:
+    refund = session.scalar(select(Refund).where(Refund.proposal_id == proposal.id))
+    return {
+        "id": proposal.id, "payment_id": proposal.payment_id, "status": proposal.status,
+        "amount_cents": payment.amount_cents, "currency": payment.currency, "version": proposal.version,
+        "decision_reason": proposal.decision_reason, "decided_by": proposal.decided_by,
+        "decided_at": proposal.decided_at, "refund": refund_receipt(refund) if refund else None,
+    }
+
+
+def require_pending(proposal: RefundProposal, expected_version: int) -> None:
+    if proposal.status != "pending":
+        raise PolicyRefusal(409, "proposal_not_pending", f"Proposal is already {proposal.status}.",
+                            status=proposal.status, version=proposal.version, decided_by=proposal.decided_by)
+    if expected_version != proposal.version:
+        raise PolicyRefusal(409, "proposal_version_mismatch",
+                            "Proposal changed since you loaded it. Refresh before reviewing.",
+                            version=proposal.version)
+
+
+def record_decision(session: Session, locked: Locked, status: str, reason: str, actor: Actor, action: str,
+                    correlation_id: str | None, details: dict) -> None:
+    proposal = locked.proposal
+    previous_version = proposal.version
+    proposal.status = status
+    proposal.decision_reason = reason
+    proposal.decided_by = actor.actor_id
+    proposal.decided_at = datetime.now(timezone.utc)
+    proposal.version = previous_version + 1
+    session.add(AuditEvent(
+        workspace=actor.workspace, actor_type=actor.actor_type, actor_id=actor.actor_id, action=action,
+        target_type="refund_proposal", target_id=proposal.id, outcome="committed", correlation_id=correlation_id,
+        details={"payment_id": str(locked.payment.id), "reason": reason, "from_version": previous_version,
+                 "to_version": proposal.version, **details},
+    ))
+
+
+def approval_request_hash(proposal_id: uuid.UUID, expected_version: int) -> str:
+    canonical = json.dumps({"operation": APPROVE_OPERATION, "proposal_id": str(proposal_id),
+                            "expected_version": expected_version}, sort_keys=True, separators=(",", ":"))
+    return hashlib.sha256(canonical.encode()).hexdigest()
+
+
+def stored_key(session: Session, actor: Actor, key: str) -> IdempotencyKey | None:
+    return session.scalar(select(IdempotencyKey).where(
+        IdempotencyKey.workspace == actor.workspace, IdempotencyKey.actor_id == actor.actor_id,
+        IdempotencyKey.operation == APPROVE_OPERATION, IdempotencyKey.key == key,
+    ))
+
+
+def replay_or_conflict(stored: IdempotencyKey, request_hash: str) -> tuple[int, dict, bool]:
+    if stored.request_hash != request_hash:
+        raise PolicyRefusal(409, "idempotency_key_reused",
+                            "This Idempotency-Key was already used for a different request. "
+                            "Use a new key for a new decision.")
+    return stored.response_status, stored.response_body, True
+
+
+def approve(session: Session, proposal_id: uuid.UUID, expected_version: int, key: str | None, actor: Actor,
+            correlation_id: str | None) -> tuple[int, dict, bool]:
+    """Returns (HTTP status, receipt, replayed)."""
+    if not key or not IDEMPOTENCY_KEY_PATTERN.fullmatch(key):
+        raise PolicyRefusal(422, "idempotency_key_required",
+                            "Send an Idempotency-Key header of 8-200 characters (letters, digits, . _ : -).")
+    request_hash = approval_request_hash(proposal_id, expected_version)
+    locked = lock_proposal(session, proposal_id)
+    # Checked after the locks so a concurrent request with the same key has either committed or rolled back.
+    stored = stored_key(session, actor, key)
+    if stored is not None:
+        return replay_or_conflict(stored, request_hash)
+    require_pending(locked.proposal, expected_version)
+    stale = policy.staleness(session, locked.proposal, locked.payment, locked.invoice)
+    if stale is not None:
+        raise PolicyRefusal(409, stale, f"{policy.staleness_message(stale)} Refresh the case before reviewing.")
+    refund = Refund(id=uuid.uuid4(), proposal_id=locked.proposal.id, payment_id=locked.payment.id,
+                    amount_cents=locked.payment.amount_cents, currency=locked.payment.currency)
+    session.add(refund)
+    receipt = refund_receipt(refund)
+    record_decision(session, locked, "approved", "approved", actor, "proposal_approved", correlation_id,
+                    {"refund_id": receipt["id"], "amount_cents": refund.amount_cents, "currency": refund.currency})
+    session.add(IdempotencyKey(workspace=actor.workspace, actor_id=actor.actor_id, operation=APPROVE_OPERATION,
+                               key=key, request_hash=request_hash, response_status=200, response_body=receipt))
+    try:
+        session.commit()
+    except IntegrityError:
+        # Same key raced on another proposal (different invoice lock), or the ledger constraint fired.
+        session.rollback()
+        stored = stored_key(session, actor, key)
+        if stored is None:
+            raise
+        return replay_or_conflict(stored, request_hash)
+    return 200, receipt, False
+
+
+def reject(session: Session, proposal_id: uuid.UUID, expected_version: int, reason: str, actor: Actor,
+           correlation_id: str | None) -> dict:
+    if reason not in REJECTION_REASONS:
+        raise PolicyRefusal(422, "invalid_rejection_reason", "Unknown rejection reason.")
+    locked = lock_proposal(session, proposal_id)
+    require_pending(locked.proposal, expected_version)
+    record_decision(session, locked, "rejected", reason, actor, "proposal_rejected", correlation_id, {})
+    session.commit()
+    return proposal_view(session, locked.proposal, locked.payment)
+
+
+def invalidate(session: Session, proposal_id: uuid.UUID, expected_version: int, actor: Actor,
+               correlation_id: str | None) -> dict:
+    locked = lock_proposal(session, proposal_id)
+    require_pending(locked.proposal, expected_version)
+    stale = policy.staleness(session, locked.proposal, locked.payment, locked.invoice)
+    if stale is None:
+        raise PolicyRefusal(409, "proposal_still_valid",
+                            "Proposal still matches current evidence; approve or reject it instead.")
+    record_decision(session, locked, "invalidated", stale, actor, "proposal_invalidated", correlation_id, {})
+    session.commit()
+    return proposal_view(session, locked.proposal, locked.payment)

@@ -123,7 +123,7 @@ class Settings:
             if not is_loopback_http_url(self.small_model_base_url):
                 return ProviderStatus("local", False, ("SMALL_MODEL_BASE_URL",),
                                       "SMALL_MODEL_BASE_URL must be an HTTP loopback URL without credentials.")
-            return ProviderStatus("local", True, reason="Configured; not yet connected or inference-verified.")
+            return ProviderStatus("local", True, reason="Settings present; connection and inference not verified.")
         if name == "openai":
             missing = []
             if not self.allow_hosted_calls:

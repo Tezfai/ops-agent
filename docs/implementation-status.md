@@ -63,8 +63,24 @@ has no approval tool (`agent.py` TOOLS;
 | Already refunded | 409 on propose; replay of same proposal returns same refund | `main.py:154`, `main.py:170-174` |
 | Other customer | 404, not listed | `test_other_customer_is_not_visible_or_mutable` |
 | Payment changed after proposal | Approval 409 | `test_approval_rechecks_payment_data` |
-| Several pending proposals for one payment | **Allowed**; only one can be approved | `test_distinct_proposals_and_concurrent_approval` |
-| Three or more captures on one invoice | Every later capture is individually eligible | `main.py:93` (no uniqueness check) — see open decision D1 |
+| Several pending proposals for one payment | **Allowed**; only one can be approved (superseded by Feature 3 / D2) | `test_distinct_proposals_and_concurrent_approval` (pre-Feature 3) |
+| Three or more captures on one invoice | Every later capture is individually eligible (superseded by Feature 3 / D1) | `main.py:93` (pre-Feature 3) |
+
+### Policy table after Feature 3 (`ops_agent/policy.py`, `POLICY_VERSION = duplicate-capture-v2`)
+
+| Evidence | Behavior | Reason code | Test |
+|---|---|---|---|
+| Exactly two captures, later one matches invoice/amount/currency/method | 201 new pending proposal, or 200 reuse of the existing one | `eligible` | `test_end_to_end_and_replay`, `test_concurrent_proposal_creation_reuses_one_pending` |
+| Earliest capture, separate invoice, different method, equal timestamp | 409 | `no_matching_earlier_capture` | `test_two_capture_refusals_have_reason_codes`, `test_different_payment_data_is_ineligible` |
+| Payment amount/currency differs from invoice | 409 | `payment_does_not_match_invoice` | `test_different_payment_data_is_ineligible` |
+| Failed attempt | 409; does not count as a capture | `payment_not_captured` | `test_failed_attempt_does_not_count_as_a_third_capture` |
+| Three or more successful captures on the invoice (D1) | 409, no proposal, manual review | `manual_review_multiple_captures` | `test_three_successful_captures_require_manual_review` |
+| Already refunded | 409 | `payment_already_refunded` | `test_approval_replay_survives_later_evidence_changes` |
+| Other customer | 404, indistinguishable from missing | `not_found` | `test_other_customer_is_not_visible_or_mutable` |
+| Existing pending proposal whose evidence changed (or has no fingerprint) | 409, not reused, nothing inserted; response names the proposal and `stale_reason` | `existing_proposal_stale` | `test_approval_refused_when_evidence_changes_but_stays_eligible`, `test_stale_proposal_recovery_through_invalidation` |
+| Approval after evidence changed and now ineligible | 409, no refund, proposal stays pending | policy reason (e.g. `manual_review_multiple_captures`) | `test_approval_refused_when_third_capture_appears_after_proposal` |
+| Approval after evidence changed but still eligible | 409, no refund | `proposal_stale` | `test_approval_refused_when_evidence_changes_but_stays_eligible` |
+| Approval replay after the refund executed | 200, same refund | — | `test_approval_replay_survives_later_evidence_changes`, `test_concurrent_replay_of_same_proposal` |
 
 ## 2. Capability map against the guide
 
@@ -76,22 +92,23 @@ has no approval tool (`agent.py` TOOLS;
 | §4 Durable runs + worker process | missing | Agent runs only in-process from CLI/runner. |
 | §5 Typed settings loader | missing | `os.getenv` scattered: `database.py:13`, `agent.py:81-83`, `local_model.py:19-34`. |
 | §5 Doctor command | partial | `scripts/check_db.py` (SELECT 1), `scripts/check_model.py` (**makes a billable request**). No unified local-only doctor. |
-| §5 Local PostgreSQL / separate test DB | missing | Docs assume a Neon dev branch. No compose file. Docker installed, daemon not running at audit. |
+| §5 Local PostgreSQL / separate test DB | verified | Feature 2: `compose.yaml`, `scripts/dev.ps1`, `ops_agent` + `ops_agent_test` DBs; fresh setup, repeat seed, tests and restart drill run 2026-12-16. |
+| §3 Backend integration tests (concurrency, replay, rollback) | verified | First run in this checkout: `tests/test_integration.py` 15/15 against local PostgreSQL (Feature 2); 25/25 after Feature 3. |
 | §5 `.env.example` | partial | Only `DATABASE_URL`, `OPENAI_API_KEY`, `OPENAI_MODEL`. |
 | §5 Mock provider for app runtime | partial | Scripted mock exists only in `scripts/run_scenarios.py` (`--agent mock`). |
-| §6 Domain policy module | partial | Logic inside `main.py:93`. |
-| §6 Case / run / tool-event / audit / idempotency tables | missing | Only customers, invoices, payments, refund_proposals, refunds. |
-| §6 Proposal states | partial | `pending`, `approved` only (`ck_proposals_status`). No reject/expire/invalidate, no version. |
-| §6 One pending proposal per payment | missing | Multiple pending allowed. |
-| §6 Atomic approval with lock + recheck | implemented, not run here | `main.py:160`; concurrency tests in `test_integration.py` (skipped in audit). |
-| §6 Idempotency-Key, expected_version, reviewer identity | missing | Approval takes no body and no headers. |
+| §6 Domain policy module | verified | `ops_agent/policy.py` (Feature 3), used by proposal creation and approval. |
+| §6 Case / run / tool-event / audit / idempotency tables | partial | `audit_events` (append-only trigger) and `idempotency_keys` added in Feature 3b (migration 0003). Case, run and tool-event tables still missing (Feature 5). |
+| §6 Proposal states | verified | `pending` → `approved` / `rejected` / `invalidated`, with `version`, `decision_reason`, `decided_by`, `decided_at` (Feature 3b). No `expired` state yet (no expiry policy defined). |
+| §6 One pending proposal per payment | verified | Partial unique index `uq_refund_proposals_one_pending` (migration 0002); reuse returns 200 `reused: true` (Feature 3). |
+| §6 Atomic approval with lock + recheck | verified | Lock order invoice → payment → proposal; eligibility + evidence fingerprint rechecked (Feature 3). |
+| §6 Idempotency-Key, expected_version, reviewer identity | partial | Key + expected_version verified (Feature 3b). Reviewer is the server-side local demo persona (`ops_agent/actors.py`); server-verified identity is Feature 4. |
 | §6 Workspace / tenant scoping | partial | Hardcoded `DEMO_CUSTOMER_ID` (`ops_agent/demo.py:3`). No workspace concept. |
-| §7 `/api/v1/*` contract, error envelope, health | missing | Legacy routes only: `/payments`, `/refund-proposals`, `/refunds`, approve. No `/health/*`. |
+| §7 `/api/v1/*` contract, error envelope, health | partial | Legacy routes only: `/payments`, `/refund-proposals`, `/refunds`, approve. `/health/live` and `/health/ready` added in Feature 2 (`tests/test_health.py`). |
 | §8 Provider-neutral contract | partial | `Model` protocol (`agent.py:70`) with OpenAI and local adapters. Bounds 4 model calls / 4 tools per call (`agent.py:15-16`); the guide's product bounds (6 turns / 8 tools / deadline) are not present. |
 | §8 Loopback-only local endpoint | verified | `local_model.py:37-43`; `tests/test_local_model.py` passed. |
 | §8 Hosted calls explicitly enabled | missing | Hosted adapter runs whenever a key is configured; no `ALLOW_HOSTED_CALLS`. |
 | §9 Operator console (web/) | missing | No frontend. |
-| §10 Identity / roles / OIDC | missing | No authentication (README states this). |
+| §10 Identity / roles / OIDC | partial | Review routes resolve the actor server-side and fail closed (401) outside `AUTH_MODE=local_demo`; local demo is loopback-only. No OIDC yet (Feature 4). Proposal creation and read routes are still unauthenticated. |
 | §11 QLoRA diagnostic command | missing | `training/pilot.py`, `training/qlora.py` exist; no read-only diagnostic. |
 | §12 Test matrix | partial | See Baseline. |
 | §13 dev.ps1, CI, container, recovery drills | missing | None present. |
@@ -162,17 +179,17 @@ SHA-256 computed during the audit (nothing regenerated):
   database is the owner's remote target and unattended tests must not write
   remotely.
 
-## 6. Open owner decisions
+## 6. Owner decisions
 
-- **D1 — multiple captures on one invoice.** Current code makes every later
-  capture eligible. The guide lists "treating multiple successful captures as
-  automatically eligible" as an owner decision and says an ambiguous target
-  should require manual review. To be raised when the domain feature starts;
-  current behavior is preserved until then.
-- **D2 — one pending proposal per payment.** The guide requires a partial
-  unique index; current behavior allows several. Plan: return the existing
-  pending proposal on replay (guide §6). Existing data will be checked before
-  adding the constraint.
+- **D1 — decided 2026-12-16:** an invoice with three or more successful
+  captures goes to manual review; no proposal, reason
+  `manual_review_multiple_captures`. Exactly-two-capture checks unchanged.
+  Implemented in Feature 3.
+- **D2 — decided 2026-12-16:** at most one pending proposal per payment,
+  enforced by a PostgreSQL constraint; a qualifying repeat returns the existing
+  proposal (not reported as new); never exposed outside scope; conflicting
+  existing records stop the migration for an owner decision. Implemented in
+  Feature 3.
 
 ## 7. Feature plan and progress
 
@@ -180,8 +197,9 @@ SHA-256 computed during the audit (nothing regenerated):
 |---|---|---|
 | 0 | Inventory, preserved baseline (M0) | done (this document) |
 | 1 | Typed settings, local-only doctor, test collection guard (M0/M1) | **verified** |
-| 2 | Local PostgreSQL via pinned container, disposable test DB, seed, `scripts/dev.ps1` (M1) | not started |
-| 3 | Domain policy module, proposal/approval/reject services, idempotency, audit, migration 0002 (M2) | not started |
+| 2 | Local PostgreSQL via pinned container, disposable test DB, seed, `scripts/dev.ps1` (M1) | **verified** |
+| 3 | Eligibility policy module, D1 manual review, D2 one pending proposal, stale-evidence approval, migration 0002 (M2, part) | **verified** |
+| 3b | Reject, invalidate, expected_version, approval Idempotency-Key, append-only audit, fail-closed legacy proposals, migration 0003 (M2, rest) | **verified** |
 | 4 | Identity and authorization: local personas, shared mode fail-closed (M3) | not started |
 | 5 | Cases, durable runs, worker with leases, mock provider (M4) | not started |
 | 6 | Operator UI in `web/` (M5) | not started |
@@ -245,9 +263,9 @@ Commands and results:
   `qwen3:4b` listed, digest prefix `359d7dd4bcda` (matches guide), inference
   not run. OpenAI disabled (`ALLOW_HOSTED_CALLS` not true).
 
-Known cosmetic issue: doctor prints "local: configured. Settings present…" with
-the older wording "Configured; not yet connected or inference-verified." in
-`settings.py` (an edit was not applied). Harmless; fix with Feature 7.
+Cosmetic follow-up: the local provider reason in `ops_agent/settings.py` read
+"Configured; not yet connected or inference-verified." (repetitive after
+"configured."). Fixed at the start of Feature 2.
 
 Blockers for next feature: the Docker daemon is not running; Feature 2 needs a
 local PostgreSQL (Docker Desktop running, or an owner-approved alternative).
@@ -255,3 +273,353 @@ local PostgreSQL (Docker Desktop running, or an owner-approved alternative).
 Next action: Feature 2 — pinned local PostgreSQL container on loopback,
 disposable test database via `TEST_DATABASE_URL`, `scripts/dev.ps1`
 (doctor/setup/start/test/stop), move `create_database_engine` onto the loader.
+
+### Feature 2 — local PostgreSQL, dev script, health checks (2026-12-16) — VERIFIED
+
+Scope: guide §5 (local PostgreSQL, separate test database), §13 (`dev.ps1`),
+§7 health endpoints, §14 milestone 1 exit evidence.
+
+Changes:
+- `compose.yaml` (new): project `ops-agent-local`, container
+  `ops-agent-postgres`, image `postgres:17.12-alpine3.25` pinned by index
+  digest `sha256:af0fdbc877fc…8428` (read from the Docker Hub tag API on
+  2026-12-16; not yet pulled). Port `127.0.0.1:55432` only (verified with
+  `docker compose config`). Named volume `ops-agent-pgdata`. TCP healthcheck
+  that only passes after init scripts finish. Required passwords fail fast if
+  missing.
+- `docker/postgres/init/10-ops-agent.sh` (new, LF endings verified): creates
+  non-superuser role `ops_agent` owning `ops_agent` (demo) and
+  `ops_agent_test` (tests); revokes PUBLIC access.
+- `.gitattributes` (new): `*.sh text eol=lf` so the init script survives
+  `core.autocrlf=true`.
+- `scripts/dev.ps1` (new): `help, doctor, setup, start, test, stop, status,
+  reset-demo`. Generates random local credentials once into `.env.postgres`
+  (verified ignored by `.gitignore:2 .env.*`; refuses to write if not
+  ignored). Sets `DATABASE_URL`/`TEST_DATABASE_URL` only for launched commands
+  and restores the caller's values (verified: no leak into the shell). `test`
+  points both URLs at `ops_agent_test`. `start` runs doctor, then uvicorn on
+  127.0.0.1 in the foreground; does not reseed. `stop` preserves data.
+  `reset-demo` requires typing the volume name.
+- `ops_agent/database.py`: reads `DATABASE_URL` via `load_settings()`; no more
+  `load_dotenv` at import. Adds `connect_timeout=5` and `pool_pre_ping`.
+- `scripts/run_scenarios.py`: `main()` now calls `load_dotenv` itself so the
+  local model adapter still sees `SMALL_MODEL*` from `.env` (CLI behavior
+  preserved; import no longer has side effects).
+- `ops_agent/main.py`: `GET /health/live` (no DB) and `GET /health/ready`
+  (2 s statement timeout; 503 `database_unavailable` or `schema_not_at_head`;
+  no error details).
+- `tests/test_health.py` (new, 6 tests, no DB). `tests/test_integration.py`:
+  new `test_readiness_tracks_real_schema_revision` (needs DB).
+- `tests/test_sft_dataset.py`: DB test now uses a module fixture that accepts
+  only a loopback `TEST_DATABASE_URL` (skips if unset, fails if remote).
+- `README.md`: "Local PostgreSQL" section.
+
+Behavior change to note: because `database.py` no longer loads `.env` into
+`os.environ`, `OPS_AGENT_TEST_USE_DEV_DATABASE` placed in `.env` is no longer
+honored by `training/pilot.py`, `training/qlora.py` and the dataset
+generators; it must be set in the process (the guide forbids persisting it).
+`DATABASE_URL` from `.env` still works everywhere via the settings loader.
+
+Blocked / denied actions (not retried):
+1. `docker pull postgres:17-alpine` — denied: pulling an external image needs
+   the owner's explicit authorization. **Everything database-backed in this
+   feature is unverified until the image can be pulled.** `dev.ps1 setup`
+   would pull it implicitly, so it was not run.
+2. Adding a shared `test_database_url` fixture to `tests/conftest.py` — denied
+   (first version allowed the legacy opt-in to target a remote database).
+   Side effect: the import lines of that edit were applied, so
+   `tests/conftest.py` now has unused imports (`os`, `pytest`,
+   `ops_agent.settings`). Harmless; further conftest writes were denied.
+3. Reverting `tests/test_sft_dataset.py` to the legacy opt-in — denied
+   (weakens isolation); replaced with the loopback-only fixture above.
+4. Changing `reset-demo` to project-wide `down --volumes` — denied; it keeps
+   the service-scoped `down --volumes postgres`.
+
+Inconsistency left: `tests/test_integration.py` still uses the legacy opt-in
+plus `DATABASE_URL`; `dev.ps1 test` sets both to the local test database, so
+both styles hit only `ops_agent_test`.
+
+Commands and results:
+- `pytest -q -rs tests\test_health.py tests\test_settings.py tests\test_agent.py tests\test_local_model.py tests\test_integration.py tests\test_sft_dataset.py`
+  (process `DATABASE_URL` = dead loopback address) → **66 passed, 20 skipped**
+  (15 integration + 5 dataset replay tests need PostgreSQL).
+- `docker compose ... config` with placeholder values → valid; loopback bind,
+  pinned digest. Without values → fails with "run scripts/dev.ps1 setup".
+- PowerShell parser: `dev.ps1` 0 errors; `Get-Help` renders.
+- `dev.ps1 status` → "Local database not set up"; `dev.ps1 doctor` → exit 0.
+
+Exit evidence still missing for milestone 1: fresh `setup` from an empty
+volume, migrate + seed twice, `dev.ps1 test` with 0 DB skips, API
+`/health/ready` 200 against the container, stop/start preserving data.
+
+Next action: with owner approval to pull
+`postgres:17.12-alpine3.25@sha256:af0fdbc8…` from Docker Hub, run
+`.\scripts\dev.ps1 setup`, `.\scripts\dev.ps1 test`, start/stop drill, then
+mark Feature 2 verified.
+
+Update 2026-12-16 22:47: owner approved the pull. `docker pull` of the pinned
+reference succeeded; Docker reported digest
+`sha256:af0fdbc877fc571fd90e131fc083cd84b6ab35e2123a34192592c016cffb8428`,
+matching `compose.yaml`. Running `.\scripts\dev.ps1 setup` was then denied
+(the approval covered the pull only), so no container, volume or
+`.env.postgres` exists yet. Feature 2 remains unverified pending owner approval
+to run setup (creates the container/volume, installs deps into `.venv`,
+migrates and seeds the local demo database).
+
+Update 2026-12-16 22:50: owner enabled all actions. **Feature 2 verified.**
+
+Fix found during verification: Windows PowerShell 5.1 turns native stderr into
+a terminating error under `$ErrorActionPreference='Stop'`, so the first
+`setup` aborted on the expected "no such volume" probe. `dev.ps1` now runs
+expected-failure probes through `Invoke-Probe` and all native commands
+(compose, pip, pytest, uvicorn) through `Invoke-Native`, which relax the
+preference and check `$LASTEXITCODE` instead.
+
+Also done: removed the unused imports left in `tests/conftest.py` by the
+earlier partially denied edit (blocked item 2 above is now resolved).
+
+Verification results (all on this machine, local container only):
+- `docker pull` of the pinned digest → matched `compose.yaml`.
+- `dev.ps1 setup` on an empty volume → volume, network and container
+  created; healthy; `Database migrations applied.`; seed OK.
+  `docker port` → `5432/tcp -> 127.0.0.1:55432` only. Role `ops_agent`:
+  `rolsuper=f`, `rolcreatedb=f`; owns `ops_agent` and `ops_agent_test`.
+  Schema `0001_simulated_refunds`. Counts customers/invoices/payments/
+  proposals/refunds = 1/3/4/0/0.
+- `dev.ps1 setup` a second time → same counts 1/3/4 (seed repeatable, no
+  duplicates).
+- `dev.ps1 test -PytestArgs tests\test_health.py,tests\test_settings.py,tests\test_agent.py,tests\test_local_model.py,tests\test_integration.py,tests\test_sft_dataset.py`
+  → **86 passed, 0 skipped** (run twice, before and after the conftest
+  cleanup). Afterwards: 0 leftover `ops_agent_*` schemas in
+  `ops_agent_test`; demo DB still 4 payments, 0 proposals, 0 refunds.
+- `dev.ps1 start` → doctor "ready for local use" (DATABASE_URL loopback,
+  connected, at head); `GET /health/live` 200, `GET /health/ready` 200
+  `0001_simulated_refunds`; `GET /payments` returned 4 records.
+- Recovery drill (guide §13): stopped PostgreSQL with the API running →
+  `/health/live` 200, `/health/ready` 503
+  `{"status":"not_ready","reason":"database_unavailable"}`. Restarted
+  PostgreSQL → `/health/ready` 200 without restarting the API
+  (`pool_pre_ping`); data intact (1/3/4).
+- API log reviewed: only `Readiness check failed (OperationalError).`; no
+  URL, password or SQL.
+- `.env.postgres` confirmed ignored (`.gitignore:2 .env.*`). Owner `.env`
+  not read or modified. The remote `DATABASE_URL` was not contacted.
+
+Not run: `reset-demo` (destructive; its `down --volumes postgres` scoping was
+not exercised). `tests/test_sft_v11.py` and `tests/test_training_pilot.py`
+were outside this feature's selection.
+
+State left running: container `ops-agent-postgres` (healthy, loopback). API
+stopped. Stop the database with `.\scripts\dev.ps1 stop`.
+
+Next action: Feature 3 — domain policy module, proposal approve/reject
+services with expected_version + Idempotency-Key, audit events, one-pending-
+proposal constraint, migration 0002. Needs owner answers to D1 and D2 first.
+
+### Feature 3 — eligibility policy, manual review, one pending proposal, stale approval (2026-12-16) — VERIFIED
+
+Scope (owner instruction 2026-12-16): D1, D2, eligibility recheck at approval;
+tests for three-capture manual review, concurrent proposal creation, stale
+approval, approval replay and rollback; local PostgreSQL only. Not in scope:
+reject endpoint, expected_version, Idempotency-Key, audit events (now row 3b).
+
+Changes:
+- `ops_agent/policy.py` (new): sole owner of eligibility. `evaluate()` returns a
+  reason code (`eligible`, `payment_not_captured`,
+  `manual_review_multiple_captures`, `payment_does_not_match_invoice`,
+  `no_matching_earlier_capture`, `payment_already_refunded`). Order: not
+  captured → three or more `captured` payments on the invoice → unchanged
+  two-capture checks → already refunded. `evidence_fingerprint()` = SHA-256
+  of policy version, invoice (id, customer, amount, currency) and every
+  payment on it (id, amount, currency, method, status, UTC captured_at).
+- `alembic/versions/0002_one_pending_proposal.py` (new): first counts payments
+  with more than one pending proposal; if any, raises `MigrationBlocked`
+  listing up to 10 payment IDs and changes nothing. Otherwise adds nullable
+  `refund_proposals.evidence_fingerprint` and partial unique index
+  `uq_refund_proposals_one_pending ON refund_proposals(payment_id) WHERE
+  status = 'pending'`. Downgrade drops both (fingerprints lost; documented).
+  A payment belongs to exactly one invoice and customer, so the index is
+  per-scope by construction.
+- `ops_agent/migration_errors.py` (new) and `scripts/migrate.py`: the blocked
+  message is printed (it has no connection details); other errors still print
+  only the exception type.
+- `ops_agent/models.py`: fingerprint column and partial index on
+  `RefundProposal`.
+- `ops_agent/main.py`:
+  - `lock_scoped_payment()`: scope check first, then `FOR UPDATE` on invoice,
+    then payment (re-read). Approval then locks the proposal. Same order
+    everywhere; the invoice serializes sibling-dependent eligibility.
+  - `POST /refund-proposals`: 404 `not_found` outside scope; 409 with policy
+    reason; existing pending proposal → 200 `reused: true` (no insert) if its
+    fingerprint matches or is NULL (pre-0002), else 409
+    `existing_proposal_stale`; new → 201 `reused: false`. `IntegrityError`
+    backstop re-reads the winner if the index fires.
+  - `POST /refund-proposals/{id}/approve`: replay of an executed refund
+    returns it first (unchanged); then 409 `payment_already_refunded`,
+    `proposal_not_pending`, policy reason, or `proposal_stale`; otherwise
+    refund + `approved` in one commit.
+  - Refusals: `{"detail": message, "reason": code}`; `detail` keeps the
+    legacy shape. `is_duplicate()` kept as a compatibility wrapper.
+- Agent tool output unchanged: `SavedProposal` ignores the new `reused`
+  field, so prompts/tool results seen by models are identical for benchmark
+  comparability. Surfacing reuse in agent runs belongs to Feature 5.
+- `tests/test_integration.py`: replaced `test_distinct_proposals_and_concurrent_approval`
+  (two pending proposals per payment, now forbidden) with
+  `test_concurrent_proposal_creation_reuses_one_pending`; reworked the unique
+  constraint test; added 10 tests (see policy table above, plus
+  `test_failure_after_ledger_insert_rolls_back_everything`,
+  `test_failed_proposal_insert_leaves_no_proposal`,
+  `test_migration_0002_reports_conflicts_without_changing_records`).
+- `scripts/dev.ps1`: native command output now goes to `Out-Host` so failures
+  are visible even when the caller pipes output.
+- `README.md`: policy paragraph updated.
+
+Commands and results (local container only; remote DATABASE_URL untouched):
+- `.\scripts\dev.ps1 test -PytestArgs tests\test_integration.py` → **25 passed**.
+  First attempt: 1 failure in my new test (`DetachedInstanceError`, test
+  bug); fixed.
+- Race/stale subset `-k "concurrent or stale or third"` repeated 10 times →
+  4 passed every run, 0 failures.
+- `.\scripts\dev.ps1 test -PytestArgs tests\test_health.py,tests\test_settings.py,tests\test_agent.py,tests\test_local_model.py,tests\test_integration.py,tests\test_sft_dataset.py,tests\test_sft_v11.py`
+  → **103 passed, 0 skipped**.
+- `scripts\run_scenarios.py` and `--agent mock` against `ops_agent_test` →
+  3/3 and 3/3 PASS (no benchmark split).
+- Demo DB `ops_agent`: conflict pre-check 0; `scripts\migrate.py` → head
+  `0002_one_pending_proposal`, index present; payments/proposals/refunds
+  4/0/0 before and after.
+- Conflict drill on a scratch DB `ops_agent_conflict_drill` (created and
+  dropped): `scripts\migrate.py` exit 1 with "Migration
+  0002_one_pending_proposal stopped: 1 payment(s) have more than one pending
+  refund proposal: … No records were changed …"; revision stayed 0001;
+  both proposals kept.
+- 0 leftover test schemas.
+
+Known limits / follow-ups:
+- A stale proposal stays `pending` (no invalidate state yet); it blocks new
+  proposals for that payment with `existing_proposal_stale` until a reviewer
+  path exists (row 3b).
+- Proposals created before 0002 have no fingerprint; they are reused and
+  approved on the eligibility recheck alone.
+- Behavior change for historical comparisons: a repeated proposal request
+  now returns 200 with the same ID instead of inserting a second row.
+  Benchmark grading code was not inspected (reserved); earlier reports
+  predate this change.
+- The owner's Neon database was not migrated or contacted. If it is migrated
+  later and has duplicate pending proposals, 0002 will stop and list them.
+
+Next action (after owner says "continue"): Feature 3b or Feature 4 per owner.
+
+### Policy and review rows added by Feature 3b
+
+| Situation | Behavior | Reason code | Test |
+|---|---|---|---|
+| Pending proposal without fingerprint (pre-0002) | Approval 409; reuse refused; invalidation allowed | `proposal_requires_fresh_review` | `test_migration_0002_reports_conflicts_without_changing_records` |
+| Reviewer rejects | `rejected`, reason kept, version +1, audit event; no ledger change | rejection reason | `test_reject_preserves_record_and_allows_a_fresh_qualifying_proposal` |
+| Reviewer invalidates a stale proposal | `invalidated`, stale reason kept, audit event | e.g. `proposal_stale` | `test_stale_proposal_recovery_through_invalidation` |
+| Invalidate a proposal that still matches evidence | 409 | `proposal_still_valid` | same |
+| After reject/invalidate, new request | 201 only if current evidence qualifies | policy reason otherwise | `test_invalidation_does_not_create_a_proposal_when_evidence_no_longer_qualifies` |
+| `expected_version` differs | 409, nothing changes | `proposal_version_mismatch` | `test_expected_version_and_request_shape_are_enforced` |
+| Decision on a non-pending proposal | 409 with current status and who decided | `proposal_not_pending` | several |
+| Same key, same body | 200, stored receipt, `Idempotent-Replayed: true` | — | `test_idempotency_key_replays_and_rejects_changed_requests` |
+| Same key, different body or proposal | 409 | `idempotency_key_reused` | same |
+| Missing/invalid key, missing body, extra fields (actor, role) | 422, nothing changes | `idempotency_key_required` / validation | `test_expected_version_and_request_shape_are_enforced` |
+| Two different keys race | one 200, one 409; one refund, one audit event | `proposal_not_pending` | `test_concurrent_approvals_with_different_keys_refund_once` |
+| Approve races reject | exactly one terminal outcome; refund only if approve won | `proposal_not_pending` | `test_approve_versus_reject_race_has_one_outcome` (x5) |
+| AUTH_MODE not `local_demo` | 401 on all review actions | `authentication_required` | `test_review_actions_fail_closed_without_local_demo_auth` |
+| Legacy approved proposal | receipt visible via `GET /refund-proposals/{id}`; re-approval 409 | `proposal_not_pending` | `test_legacy_approved_receipt_is_preserved` |
+
+### Feature 3b - reject, invalidate, version, idempotency, audit (2026-12-16) - VERIFIED
+
+Scope (owner instruction 2026-12-16): finish the approval workflow before
+identity. Rejection and invalidation that keep the record and reason; a fresh
+proposal only when current evidence qualifies; expected-version check;
+approval Idempotency-Key (same key + same body replays, changed body
+conflicts); one refund even with different keys; audit events in the same
+transaction; server-resolved reviewer context ready for Feature 4; legacy
+pending proposals without a fingerprint fail closed; approved receipts kept.
+
+Changes:
+- `alembic/versions/0003_review_decisions.py` (new): status check adds
+  `rejected`, `invalidated`; adds `version` (server default 1),
+  `decision_reason`, `decided_by`, `decided_at`; creates `audit_events`
+  (indexes on target and workspace/time; `BEFORE UPDATE OR DELETE` trigger
+  raises "audit_events is append-only") and `idempotency_keys` (unique on
+  workspace, actor, operation, key). No foreign keys into existing tables, so
+  existing `TRUNCATE refunds, refund_proposals, ...` resets keep working.
+  Downgrade refuses (MigrationBlocked, nothing changed) while any proposal is
+  rejected or invalidated; otherwise drops the new tables/columns (audit and
+  receipts lost - documented).
+- `ops_agent/models.py`: new columns; `AuditEvent`, `IdempotencyKey`.
+- `ops_agent/actors.py` (new): `Actor` (type, id, workspace, capabilities)
+  and `resolve_reviewer()`. In `AUTH_MODE=local_demo` from a loopback client it
+  returns the server-side persona `local-demo:reviewer` (workspace
+  `local-demo`, capability `review`). Any other mode -> 401
+  `authentication_required`. Headers and bodies never select the actor.
+  Feature 4 replaces the resolver; the `Actor` shape stays.
+- `ops_agent/errors.py` (new): `PolicyRefusal` with safe extra fields.
+- `ops_agent/policy.py`: `staleness()` - no fingerprint ->
+  `proposal_requires_fresh_review`; ineligible -> policy reason; fingerprint
+  differs -> `proposal_stale`.
+- `ops_agent/review.py` (new): lock helpers moved from `main.py`;
+  `approve()`, `reject()`, `invalidate()`. Each locks invoice -> payment ->
+  proposal, checks status then `expected_version`, writes state + version + 1
+  + `AuditEvent` (and for approval the `Refund` and `IdempotencyKey` receipt)
+  and commits once. The stored key is looked up after the locks, so a
+  concurrent same-key request sees the committed receipt. A same-key race on
+  different proposals is caught by the unique constraint and answered from the
+  stored row. Denied attempts roll back entirely and store nothing, so a retry
+  with the same key re-evaluates.
+- `ops_agent/main.py`: server-generated `X-Request-ID` on every response
+  (client value ignored), used as audit `correlation_id` and in error bodies;
+  new routes `GET /refund-proposals/{id}`, `POST .../reject`,
+  `POST .../invalidate`; approve now requires body `{"expected_version"}`
+  (unknown fields -> 422) and `Idempotency-Key` (422 if missing/invalid).
+  Proposal responses include `version`, `decision_reason`, `decided_by`,
+  `decided_at`. Proposal creation no longer reuses a pending proposal without a
+  fingerprint; it returns 409 `existing_proposal_stale` with `proposal_id` and
+  `stale_reason`.
+- `scripts/run_scenarios.py`: approval step sends `expected_version` and a
+  fresh key. Agent tool output to models is unchanged.
+- `tests/test_integration.py`: approve calls send version + key; replay tests
+  share a key; Feature 3 legacy-migration test now expects fail-closed and
+  recovery; 13 new tests (+4 extra race parametrizations). Fixture sets
+  `app.state.auth_mode = "local_demo"` explicitly and resets with
+  `TRUNCATE audit_events, idempotency_keys`.
+- `README.md`: demo commands and review API.
+
+Supersedes Feature 3 limits: stale proposals can now be invalidated;
+pre-0002 proposals are no longer approvable or reusable.
+
+Commands and results (local container only; Neon and saved reports untouched):
+- `.\scripts\dev.ps1 test -PytestArgs tests\test_integration.py` -> **43 passed**
+  on the first run.
+- `-k "race or concurrent or idempotency"` (9 tests) repeated 10 times -> 0
+  failed runs.
+- All affected files (`test_health`, `test_settings`, `test_agent`,
+  `test_local_model`, `test_integration`, `test_sft_dataset`, `test_sft_v11`)
+  -> **121 passed, 0 skipped**.
+- `scripts\run_scenarios.py` and `--agent mock` on `ops_agent_test` -> 3/3
+  and 3/3 PASS.
+- Demo DB `ops_agent` migrated 0002 -> `0003_review_decisions`; payments,
+  proposals, refunds, audit, keys = 4/0/0/0/0.
+- HTTP walkthrough on a scratch DB `ops_agent_walkthrough` (port 8001, dropped
+  afterwards): no key -> 422 `idempotency_key_required`; version 5 -> 409
+  `proposal_version_mismatch`; approve -> 200 receipt; same key/body -> same
+  receipt; same key with version 2 -> 409 `idempotency_key_reused`; reject
+  after approval -> 409 `proposal_not_pending` with `decided_by`; detail shows
+  version 2 and the receipt; one refund; one audit row
+  (`proposal_approved`, `local-demo:reviewer`, correlation id present).
+- 0 leftover test schemas.
+
+Known limits:
+- Replayed receipts are equal JSON but key order may differ (stored as JSONB).
+- Denied review attempts are not audited (only committed actions, as
+  requested). Proposal creation is not audited yet (Feature 5 with runs).
+- No `expired` state or idempotency-key retention job; the refund uniqueness
+  constraint does not depend on stored keys.
+- Reviewer/initiator separation needs real identities (Feature 4).
+- Reserved benchmark code was not inspected. Anything in it that calls the
+  approve endpoint without a body and key now gets 422.
+
+Next action (after owner says "continue"): Feature 4 - identity and
+authorization.

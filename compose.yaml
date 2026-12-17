@@ -1,0 +1,32 @@
+# Local PostgreSQL for the ops-agent demo and tests. Loopback-only.
+# Use scripts\dev.ps1, which generates the ignored .env.postgres credentials
+# file and passes it with --env-file (the project .env is never read here).
+name: ops-agent-local
+
+services:
+  postgres:
+    # Official image, pinned by tag and immutable index digest (verified on Docker Hub 2026-12-16).
+    image: postgres:17.12-alpine3.25@sha256:af0fdbc877fc571fd90e131fc083cd84b6ab35e2123a34192592c016cffb8428
+    container_name: ops-agent-postgres
+    environment:
+      POSTGRES_USER: ops_agent_admin
+      POSTGRES_PASSWORD: ${OPS_AGENT_PG_ADMIN_PASSWORD:?run scripts/dev.ps1 setup}
+      POSTGRES_DB: postgres
+      OPS_AGENT_DB_PASSWORD: ${OPS_AGENT_DB_PASSWORD:?run scripts/dev.ps1 setup}
+    ports:
+      - "127.0.0.1:${OPS_AGENT_PG_PORT:-55432}:5432"
+    volumes:
+      - ops-agent-pgdata:/var/lib/postgresql/data
+      - ./docker/postgres/init:/docker-entrypoint-initdb.d:ro
+    healthcheck:
+      # TCP check: the image's temporary init server listens on the socket only,
+      # so this succeeds only after the init scripts have finished.
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "ops_agent_admin", "-d", "ops_agent"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+    restart: "no"
+
+volumes:
+  ops-agent-pgdata:
+    name: ops-agent-pgdata

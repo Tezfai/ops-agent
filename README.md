@@ -15,6 +15,29 @@ python -m venv .venv
 .\.venv\Scripts\python.exe -m pip install -e '.[test]'
 ```
 
+### Local PostgreSQL (recommended, no accounts needed)
+
+With Docker Desktop running, `scripts\dev.ps1` runs a pinned PostgreSQL 17
+container bound to `127.0.0.1:55432`, with a demo database (`ops_agent`) and a
+separate disposable test database (`ops_agent_test`):
+
+```powershell
+.\scripts\dev.ps1 setup    # venv + deps, start PostgreSQL, migrate, seed
+.\scripts\dev.ps1 start    # API on http://127.0.0.1:8000 (Ctrl+C to stop); does not reseed
+.\scripts\dev.ps1 test     # tests against ops_agent_test only
+.\scripts\dev.ps1 doctor   # configuration and service status, no secrets shown
+.\scripts\dev.ps1 stop     # stop PostgreSQL; data is kept
+```
+
+The script generates local-only credentials in the ignored `.env.postgres` and
+points `DATABASE_URL`/`TEST_DATABASE_URL` at the container only for the
+commands it launches; it never reads or edits `.env`. `reset-demo` deletes the
+local data volume after you type its name. Health endpoints:
+`GET /health/live` (process only) and `GET /health/ready` (database reachable
+and schema at the migration head).
+
+The Neon instructions below remain an alternative for a hosted database.
+
 The local `.env` is ignored by Git. If it does not exist, first verify that
 `git check-ignore .env` reports `.env`, then create it:
 
@@ -92,31 +115,67 @@ $duplicate = @($payments | Group-Object invoice_id | Where-Object { $_.Count -eq
 $body = @{ payment_id = $duplicate.id } | ConvertTo-Json
 $proposal = Invoke-RestMethod http://127.0.0.1:8000/refund-proposals -Method Post -ContentType 'application/json' -Body $body
 Invoke-RestMethod http://127.0.0.1:8000/refunds
-$refund = Invoke-RestMethod "http://127.0.0.1:8000/refund-proposals/$($proposal.id)/approve" -Method Post
+$review = @{ expected_version = $proposal.version } | ConvertTo-Json
+$key = "demo-$([guid]::NewGuid())"
+$refund = Invoke-RestMethod "http://127.0.0.1:8000/refund-proposals/$($proposal.id)/approve" -Method Post -ContentType 'application/json' -Body $review -Headers @{ 'Idempotency-Key' = $key }
 $refund
-Invoke-RestMethod "http://127.0.0.1:8000/refund-proposals/$($proposal.id)/approve" -Method Post
+Invoke-RestMethod "http://127.0.0.1:8000/refund-proposals/$($proposal.id)/approve" -Method Post -ContentType 'application/json' -Body $review -Headers @{ 'Idempotency-Key' = $key }
+Invoke-RestMethod "http://127.0.0.1:8000/refund-proposals/$($proposal.id)"
 Invoke-RestMethod http://127.0.0.1:8000/refunds
 ```
 
 The empty list before approval and single CAD 2900-cent refund after approval
-demonstrate the workflow. The replay returns the same refund. `GET /payments`,
+demonstrate the workflow. Repeating the approval with the same
+`Idempotency-Key` and body returns the same receipt. `GET /payments`,
 `GET /refund-proposals`, and `GET /refunds` expose only the fixed demo customer.
-This is a local simulation: there is no authentication or real payment
-integration. Do not expose the server to untrusted networks.
+This is a local simulation: the reviewer is the server-side local demo persona
+(`AUTH_MODE=local_demo`, loopback only), which is not authentication, and there
+is no real payment integration. Do not expose the server to untrusted networks.
 
 The seed inserts one CAD 29 invoice with two captures and two separate CAD 29
 invoices with one legitimate capture each. It is repeatable and preserves
 existing proposals and refunds; it does **not** reset an approved scenario.
-For a previously approved demo, inspect `GET /refund-proposals` to recover the
-proposal ID and replay its approval, or use a fresh disposable branch.
+For a previously approved demo, `GET /refund-proposals/{id}` shows the stored
+receipt, or use `.\scripts\dev.ps1 reset-demo` and `setup` for fresh data.
 
-The backend considers a capture a duplicate only if it is captured later than
-another captured payment on the **same invoice** with the same full invoice
-amount, currency, and simulated payment-method identifier. Equal timestamps
-are not ordered as duplicates. Approval rechecks eligibility, locks the payment
-and commits the proposal status and simulated full refund together. A database
-unique constraint on the refunded payment prevents multiple full refunds,
-including competing proposals.
+The backend (`ops_agent/policy.py`) considers a capture a duplicate only if it
+is captured later than another captured payment on the **same invoice** with
+the same full invoice amount, currency, and simulated payment-method
+identifier. Equal timestamps are not ordered as duplicates. An invoice with
+**three or more successful captures** has no unique target: the backend refuses
+with reason `manual_review_multiple_captures` and creates no proposal. Refusals
+return `{"detail": ..., "reason": ...}` with a stable reason code.
+
+A payment can have at most one pending proposal (PostgreSQL partial unique
+index). Repeating an eligible request returns the existing pending proposal
+with HTTP 200 and `"reused": true` instead of inserting another; a new one is
+HTTP 201 with `"reused": false`. Each proposal records a fingerprint of the
+invoice and its payments.
+
+Review actions (human reviewer only; actor resolved by the server, never from
+the request):
+
+- `POST /refund-proposals/{id}/approve` — body `{"expected_version": n}` and an
+  `Idempotency-Key` header. Locks invoice, payment and proposal, rechecks
+  eligibility and the fingerprint, then commits the refund, the `approved`
+  status, an audit event and the stored receipt together. The same key and
+  body replays the receipt (`Idempotent-Replayed: true`); the same key with a
+  different body is `409 idempotency_key_reused`. A different key cannot create
+  a second refund.
+- `POST /refund-proposals/{id}/reject` — body `{"expected_version": n,
+  "reason": "not_a_duplicate" | "insufficient_evidence" | "customer_withdrew" |
+  "other"}`. No ledger change; record and reason are kept.
+- `POST /refund-proposals/{id}/invalidate` — body `{"expected_version": n}`.
+  Allowed only when the server finds the proposal stale; the stale reason is
+  recorded. A proposal made before evidence fingerprints existed is always
+  treated as stale (`proposal_requires_fresh_review`).
+- `GET /refund-proposals/{id}` — current status, version, decision and receipt.
+
+After a rejection or invalidation, a new proposal for the payment is created
+only if current evidence qualifies. Decisions increment `version`; a stale
+`expected_version` gets `409 proposal_version_mismatch`. Audit events are
+append-only (a database trigger blocks UPDATE and DELETE). A database unique
+constraint on the refunded payment prevents multiple full refunds.
 
 ## Integration tests
 
