@@ -90,38 +90,106 @@ The database check executes only `SELECT 1`; it does not create or modify
 tables. The model check verifies a response without printing its contents.
 Both checks avoid printing credentials or raw service error messages.
 
+## Identity and workspace permissions
+
+Local development needs no identity account or key. `APP_ENV=local` and
+`AUTH_MODE=local_demo` are the defaults. Send `X-Demo-Persona: analyst`,
+`reviewer` or `auditor` **on each request** to the loopback API. These
+fixed personas can see only the seeded customer in `local-demo`. This is
+not authentication: do not proxy or publish the local demo. The local
+agent uses the limited `worker` persona and has no review tool.
+
+`GET /api/v1/me` returns the actor ID, role, workspace, capabilities,
+simulation label and (shared mode only) a CSRF token. Health checks remain
+public. Each legacy path below uses the **same handler** as its v1 route.
+
+| Operation | Legacy | v1 | Permission |
+|---|---|---|---|
+| GET | `/payments` | `/api/v1/payments` | Analyst, reviewer, local worker |
+| GET list or `/{id}` | `/refund-proposals` | `/api/v1/proposals` | Analyst, reviewer; auditor sees terminal history only |
+| GET | `/refunds` | `/api/v1/refunds` | Analyst, reviewer, auditor |
+| POST | `/refund-proposals` | `/api/v1/proposals` | Analyst or local worker |
+| POST `/{id}/approve`, `/reject` or `/invalidate` | `/refund-proposals` | `/api/v1/proposals` | Reviewer only |
+
+Missing identity returns 401, denied capability or membership 403, and
+inaccessible objects 404. POST bodies must be fixed length, at most 16 KiB.
+Do not send actor or role fields. The original `created_by` survives proposal
+reuse. A shared reviewer cannot decide their own proposal, even after changing
+roles. For old pending records with an unknown initiator, invalidate and
+investigate again. Already approved receipts remain in authorized history.
+
+### Optional shared identity (owner setup, not live-verified)
+
+1. Use a separate, TLS-protected environment and a standards-compatible OIDC
+   provider, e.g. [Keycloak](https://www.keycloak.org/) (self-hosting is
+   optional; hosting costs depend on your environment). Register a confidential
+   web client for authorization code, `openid`, PKCE S256, `form_post`,
+   `client_secret_basic`, and RS256 ID tokens. Allow only the exact
+   `https://YOUR-CONSOLE-HOST/auth/callback` redirect. Discovery and JWKS must
+   be available over HTTPS. Serve the API at the origin root; preserve the
+   public host and scheme and trust forwarded headers only from your own
+   TLS proxy. Do not use the loopback demo launcher as a shared deployment.
+2. In the ignored `.env` or server secret store set `APP_ENV=shared`,
+   `AUTH_MODE=oidc`, `OIDC_ISSUER` (exact issuer), `OIDC_CLIENT_ID`,
+   `OIDC_CLIENT_SECRET`, `OIDC_REDIRECT_URI` and `SESSION_SECRET` (new random
+   value from at least 32 random bytes). No secrets in browser settings.
+   Incomplete configuration stops startup. Changing the session secret
+   invalidates outstanding cookies.
+3. After migrating, an administrator creates the workspace and grants each
+   human one role per workspace via `memberships(issuer, subject, workspace_id,
+   role)`. Use the provider's exact `iss` and `sub`, not email, display name,
+   headers or provider roles. Allowed roles: `analyst`, `reviewer`, `auditor`.
+   No automatic enrollment. Use distinct migration and runtime logins; the
+   application needs SELECT on memberships, not permission to grant roles.
+   Only assign synthetic customers to the workspace.
+4. Visit `/auth/login?workspace=WORKSPACE_ID` on that HTTPS origin. The
+   provider posts to `/auth/callback`; a successful login redirects to
+   `/api/v1/me`. Check the workspace and capabilities. Send its `csrf_token`
+   as `X-CSRF-Token` on same-origin mutations, including `POST /auth/logout`
+   (204). The secure HTTP-only session expires at ID-token expiry or one
+   hour, whichever comes first. Logout revokes the app session, not the IdP
+   session. Role changes and membership removal apply to the next request,
+   including approval retries. To fully offboard someone, remove membership
+   and their `login_sessions` rows; disabling only the upstream account is
+   not immediate app revocation.
+5. To disable shared access, stop the shared service and revoke its sessions.
+   Switch back to local demo settings only on an isolated loopback instance.
+
+Migration `0004_workspace_identity` assigns only the known demo customer
+to `local-demo`. Unknown customers stop the upgrade for an explicit owner
+mapping, never automatic exposure. Keep a pre-upgrade backup: downgrade is
+refused if it would discard identity data. Restore that backup to a separate
+database and verify counts before switching back.
+
 ## Simulated refund workflow
 
-Only use a disposable Neon `dev` branch or a separate test database for this
-project. The commands below **write to the `public` schema of the configured
-database**. Confirm that
-`DATABASE_URL` in `.env` points to that disposable target before running them.
-Environment variables take precedence, so verify that any `DATABASE_URL` in
-your PowerShell session also targets the disposable database. Do not use
-production data.
+Use the local demo database and synthetic seed. Setup preserves prior
+proposals and refunds. No hosted services are needed.
 
 ```powershell
-.\.venv\Scripts\python.exe scripts\migrate.py
-.\.venv\Scripts\python.exe scripts\seed.py
-.\.venv\Scripts\python.exe -m uvicorn ops_agent.main:app --host 127.0.0.1 --port 8000
+.\scripts\dev.ps1 setup
+.\scripts\dev.ps1 start
 ```
 
 In another PowerShell terminal:
 
 ```powershell
-$payments = Invoke-RestMethod http://127.0.0.1:8000/payments
+$analyst = @{ 'X-Demo-Persona' = 'analyst' }
+$reviewer = @{ 'X-Demo-Persona' = 'reviewer' }
+Invoke-RestMethod http://127.0.0.1:8000/api/v1/me -Headers $analyst
+$payments = Invoke-RestMethod http://127.0.0.1:8000/payments -Headers $analyst
 $payments | Format-Table id, invoice_id, amount_cents, currency, captured_at
 $duplicate = @($payments | Group-Object invoice_id | Where-Object { $_.Count -eq 2 } | ForEach-Object { $_.Group | Sort-Object captured_at | Select-Object -Last 1 })[0]
 $body = @{ payment_id = $duplicate.id } | ConvertTo-Json
-$proposal = Invoke-RestMethod http://127.0.0.1:8000/refund-proposals -Method Post -ContentType 'application/json' -Body $body
-Invoke-RestMethod http://127.0.0.1:8000/refunds
+$proposal = Invoke-RestMethod http://127.0.0.1:8000/refund-proposals -Method Post -ContentType 'application/json' -Body $body -Headers $analyst
+Invoke-RestMethod http://127.0.0.1:8000/refunds -Headers $reviewer
 $review = @{ expected_version = $proposal.version } | ConvertTo-Json
-$key = "demo-$([guid]::NewGuid())"
-$refund = Invoke-RestMethod "http://127.0.0.1:8000/refund-proposals/$($proposal.id)/approve" -Method Post -ContentType 'application/json' -Body $review -Headers @{ 'Idempotency-Key' = $key }
+$reviewer['Idempotency-Key'] = "demo-$([guid]::NewGuid())"
+$refund = Invoke-RestMethod "http://127.0.0.1:8000/refund-proposals/$($proposal.id)/approve" -Method Post -ContentType 'application/json' -Body $review -Headers $reviewer
 $refund
-Invoke-RestMethod "http://127.0.0.1:8000/refund-proposals/$($proposal.id)/approve" -Method Post -ContentType 'application/json' -Body $review -Headers @{ 'Idempotency-Key' = $key }
-Invoke-RestMethod "http://127.0.0.1:8000/refund-proposals/$($proposal.id)"
-Invoke-RestMethod http://127.0.0.1:8000/refunds
+Invoke-RestMethod "http://127.0.0.1:8000/api/v1/proposals/$($proposal.id)/approve" -Method Post -ContentType 'application/json' -Body $review -Headers $reviewer
+Invoke-RestMethod "http://127.0.0.1:8000/refund-proposals/$($proposal.id)" -Headers $analyst
+Invoke-RestMethod http://127.0.0.1:8000/refunds -Headers $analyst
 ```
 
 The empty list before approval and single CAD 2900-cent refund after approval
@@ -234,7 +302,7 @@ second PowerShell terminal run:
 
 The CLI prints a tool trace and confirmed proposal IDs, amounts in cents, and
 currencies. If the demo duplicate was already refunded, use fresh disposable
-data instead. The backend has no authentication and must remain local.
+data instead. The demo CLI is local-only and cannot sign in to a shared backend.
 
 Run mocked agent tests and all three agent scenarios:
 

@@ -158,12 +158,18 @@ class Settings:
                 if not value:
                     problems.append(f"Shared mode requires {key}.")
             for key, value in (("OIDC_ISSUER", self.oidc_issuer), ("OIDC_REDIRECT_URI", self.oidc_redirect_uri)):
-                if value and urlsplit(value).scheme != "https":
-                    problems.append(f"Shared mode requires an https {key} (secure session cookies).")
+                if value and not is_https_endpoint(value):
+                    problems.append(f"Shared mode requires an https {key} without credentials, query or fragment.")
+            if len(self.oidc_issuer) > 512:
+                problems.append("OIDC_ISSUER exceeds 512 characters.")
+            if (is_https_endpoint(self.oidc_redirect_uri)
+                    and urlsplit(self.oidc_redirect_uri).path != "/auth/callback"):
+                problems.append("OIDC_REDIRECT_URI must use the /auth/callback path.")
             secret = self.session_secret.reveal()
             if not secret:
                 problems.append("Shared mode requires SESSION_SECRET.")
-            elif len(secret) < MIN_SESSION_SECRET_LENGTH or secret.lower() in WEAK_SESSION_SECRETS:
+            elif (len(secret) < MIN_SESSION_SECRET_LENGTH or len(set(secret)) < 8
+                  or secret.lower() in WEAK_SESSION_SECRETS):
                 problems.append(f"SESSION_SECRET must be a random value of at least "
                                 f"{MIN_SESSION_SECRET_LENGTH} characters in shared mode.")
         elif self.auth_mode == "oidc":
@@ -174,6 +180,17 @@ class Settings:
         problems = self.runtime_problems()
         if problems:
             raise SettingsError(" ".join(problems))
+
+
+def is_https_endpoint(value: str) -> bool:
+    try:
+        parsed = urlsplit(value)
+        _ = parsed.port
+    except ValueError:
+        return False
+    return bool(parsed.scheme == "https" and parsed.hostname and parsed.username is None
+                and not parsed.query and not parsed.fragment and "\\" not in value
+                and not any(char.isspace() for char in value))
 
 
 def is_loopback_http_url(value: str) -> bool:

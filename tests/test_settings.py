@@ -96,7 +96,7 @@ def test_shared_mode_fails_closed(values, expected):
 
 def test_shared_mode_with_complete_identity_settings_is_accepted():
     config = settings(APP_ENV="shared", AUTH_MODE="oidc", OIDC_ISSUER="https://idp.example", OIDC_CLIENT_ID="c",
-                      OIDC_CLIENT_SECRET="x", OIDC_REDIRECT_URI="https://app.example/cb",
+                      OIDC_CLIENT_SECRET="x", OIDC_REDIRECT_URI="https://app.example/auth/callback",
                       SESSION_SECRET=STRONG_SECRET)
     assert config.runtime_problems() == []
 

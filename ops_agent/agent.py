@@ -146,7 +146,7 @@ class AgentResult:
 
 def backend_request(client: httpx.Client, method: str, path: str, **kwargs: Any) -> dict[str, Any] | list[Any]:
     try:
-        response = client.request(method, path, **kwargs)
+        response = client.request(method, path, headers={"X-Demo-Persona": "worker"}, **kwargs)
     except httpx.RequestError:
         raise ModelFailure("Backend connection failed.") from None
     if not response.is_success:

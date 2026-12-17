@@ -15,6 +15,169 @@ Status labels: **verified** (tested in this checkout), **partial**, **missing**,
 - One feature at a time; stop after each feature for an explicit "continue".
 - `.env` is never read, printed or edited by the agent.
 
+## Resume checkpoint (2026-12-17, after Feature 4)
+
+**Stop here.** Features 0-4 are verified locally. Feature 5 is not started
+or authorized. After explicit owner approval only: recheck Git and Docker,
+run `.\scripts\dev.ps1 test -PytestArgs tests\test_integration.py` (54 tests
+at this checkpoint), then plan the scoped case/run migration against guide
+§§6-8 and §14 M4. Do not use a remote database. See §7 and the Feature 4
+log at the end for verification and remaining limits.
+
+- Started from `main` at `503af17` with this document already modified,
+  nothing staged. Owner handles all Git writes.
+- `ops-agent-postgres` on `127.0.0.1:55432`: demo `ops_agent` upgraded to
+  `0004_workspace_identity`, one `local-demo` customer, 4 payments, zero
+  proposals/refunds/audit events/keys/memberships/login sessions. Tests use
+  `ops_agent_test` and disposable schemas. No Neon connection.
+- Feature 4 is the FastAPI identity layer in front of every business route.
+  `ops_agent/actors.py` resolves capabilities; `ops_agent/oidc.py` handles
+  optional shared login. Legacy and v1 routes share handlers. See README
+  for the route matrix, loopback demo and owner setup.
+- **Future invariant:** retain the initiating human ID and workspace when
+  delegating to a worker; a worker ID must not replace the operator for
+  reviewer separation. Current local CLI is a two-tool worker, not a
+  shared worker account. A future console should use `/api/v1/me` and
+  handle 401/403 even on retries; never infer authority from a cached role.
+- 132 passed, 0 skipped in the seven safe files. Real PostgreSQL, fake
+  provider HTTP with real signature checks. Live OIDC/TLS, browser sign-in,
+  deployment roles and shared staging are **not verified**.
+
+<details>
+<summary>Historical pre-Feature 4 checkpoint (12:17, superseded; do not resume here)</summary>
+
+Read this section first after a conversation compaction.
+
+### State at checkpoint
+
+- Branch `main`, HEAD `503af17` ("added DBAPIError import ..."), preceded by
+  `3bccbb9` ("implementation of ops agent features and initial setup"). The
+  owner committed all Feature 1-3b work; **working tree clean, nothing staged**.
+- Docker daemon was **not running** at checkpoint time. Start Docker Desktop,
+  then `.\scripts\dev.ps1 status` / `.\scripts\dev.ps1 test`. Volume
+  `ops-agent-pgdata` and the ignored `.env.postgres` persist across restarts.
+- Local DBs (container `ops-agent-postgres`, `127.0.0.1:55432`): `ops_agent`
+  demo at `0003_review_decisions` (4 payments, 0 proposals, 0 refunds, 0 audit
+  rows at last check); `ops_agent_test` for tests. Neon is untouched and was
+  never migrated past whatever it had before this work.
+
+### Complete (verified)
+
+Features 0, 1, 2, 3 and 3b (see §7 and §8). Last full run, 2026-12-16 on local
+PostgreSQL: `.\scripts\dev.ps1 test -PytestArgs tests\test_health.py,tests\test_settings.py,tests\test_agent.py,tests\test_local_model.py,tests\test_integration.py,tests\test_sft_dataset.py,tests\test_sft_v11.py`
+→ **121 passed, 0 skipped**; `scripts\run_scenarios.py` plain and
+`--agent mock` → 3/3 each. Not re-run since the owner's commits (code
+unchanged since that run, per clean tree; Docker is down).
+
+Never run in this project (untested): `tests/test_training_pilot.py` (needs the
+training venv), `tests/test_benchmark.py` (reserved, never collected),
+`dev.ps1 reset-demo` (destructive), any benchmark split, any live model call.
+
+### In progress
+
+Nothing. **Feature 4 has not been started**: no Feature 4 code, migration or
+test exists. Only the plan below.
+
+### Feature 4 goal (guide §10, §14 milestone 3)
+
+Identity and authorization. In the architecture (guide §4) this is the
+"FastAPI: identity and request checks" layer in front of every service: the
+server resolves who the actor is, which workspace they belong to and what they
+may do, before any case, proposal or review service runs. Exit evidence (§14):
+local personas work; shared mode fails closed; unauthorized legacy routes are
+tested.
+
+What exists now that Feature 4 builds on:
+- `ops_agent/actors.py`: `Actor(actor_type, actor_id, workspace,
+  capabilities)` and `resolve_reviewer()`. Only review routes (approve, reject,
+  invalidate) use it. Local demo returns `local-demo:reviewer` from loopback
+  only; any other `AUTH_MODE` → 401 `authentication_required`.
+- `ops_agent/settings.py`: shared mode already refuses to start without
+  `AUTH_MODE=oidc`, OIDC settings, https URLs and a strong `SESSION_SECRET`
+  (`runtime_problems()`), but nothing calls `require_runtime_ready()` at API
+  startup yet.
+- Scope is still a hardcoded customer (`ops_agent/demo.py`
+  `DEMO_CUSTOMER_ID`); there is no workspace table.
+- Legacy routes `GET /payments`, `GET /refund-proposals`,
+  `GET /refund-proposals/{id}`, `GET /refunds`, `POST /refund-proposals` have
+  **no actor check** (they are scoped only by the hardcoded customer).
+- Idempotency receipts are keyed by (workspace, actor_id, operation, key) and
+  replayed only after the proposal is locked and scope-checked
+  (`ops_agent/review.py` `approve()`).
+
+### Planned Feature 4 design (not implemented; decisions to confirm while building)
+
+1. **Roles → capabilities** (guide §10 table): analyst = read scoped evidence,
+   create proposals/investigations; reviewer = read + approve/reject/
+   invalidate; auditor = read history only; worker/model = only the two agent
+   tools through the gateway. Capabilities are resolved server-side from
+   trusted membership data, never from headers or bodies.
+2. **Workspaces**: additive migration `0004` adding `workspaces`, nullable
+   `customers.workspace_id` → backfill the demo customer into `local-demo` →
+   validate → `NOT NULL` (guide §6 staged constraints). Memberships table
+   (issuer + subject → workspace, role) for shared mode; local demo uses seeded
+   personas. All queries filter by the actor's workspace before pagination;
+   out-of-scope IDs → 404 (no existence leak).
+3. **Local demo personas**: `local-demo:analyst` and `local-demo:reviewer`
+   (plus `local-demo:auditor`), selectable only in `AUTH_MODE=local_demo` from
+   loopback. Selection mechanism to decide during implementation (e.g. a
+   loopback-only persona header accepted solely in local demo). Not a shipped
+   role switcher; refused in shared mode.
+4. **Reviewer separation**: record `created_by` on proposals; in shared mode a
+   reviewer cannot approve a proposal they initiated (guide §6 step 1). Local
+   demo allows it with distinct personas.
+5. **Legacy routes**: keep paths as compatibility aliases but require a
+   resolved actor and capability on every one (guide §7 "Secure legacy paths
+   too"). This changes behavior for the CLI agent, scenario runner and SFT
+   generators, which call these routes without identity; they will need a
+   worker/analyst actor in local demo. Reserved benchmark code is not inspected
+   and may break; record it, do not open it.
+6. **Approval receipt replays**: a replay must re-authorize the current actor
+   before returning the stored receipt (guide §6 step 2: "returns the persisted
+   result after authorization"). Keys stay scoped to (workspace, actor,
+   operation); a different actor reusing a key gets their own scope, never
+   another actor's receipt. Revoked reviewers get 403, not the receipt.
+7. **Shared mode / OIDC**: call `require_runtime_ready()` at API startup.
+   Prepare an authorization-code + PKCE integration with a maintained library
+   (validate issuer, audience, signature, expiry; bind issuer+subject; secure
+   HTTP-only cookies; CSRF on mutations). No external account is needed to
+   test fail-closed behavior; a real IdP login is **owner setup** and stays
+   unverified until configured.
+8. **Log redaction tests** with fake canary values for auth headers/cookies
+   (guide §10).
+
+### Blockers and deferred work
+
+- Blocker for running tests: Docker Desktop must be running.
+- Possible owner decision during Feature 4: which OIDC library to add (new
+  dependency) and whether `GET` legacy routes may stay readable by any
+  workspace member or need a specific capability. Default if unanswered:
+  every route requires a resolved actor; reads need `read`, writes need the
+  specific capability; fail closed.
+- Deferred to later features: cases/runs/tool events and audit of proposal
+  creation (Feature 5); UI (6); provider hardening and the `settings.py`
+  wording noted in Feature 1 (7); evaluation catalog and QLoRA diagnostic (8);
+  CI/container/recovery drills (9); handoff docs (10). Training-data hash
+  mismatch from CRLF (`*.jsonl`, §4) is still unfixed; candidate fix is a
+  `.gitattributes` rule, to be done with Feature 8.
+- `.gitignore`: add `node_modules/` when `web/` is created (Feature 6).
+
+### Exact next step to resume
+
+1. Start Docker Desktop; run `.\scripts\dev.ps1 test -PytestArgs tests\test_integration.py`
+   and confirm 43 passed (baseline after the owner's commits).
+2. Begin Feature 4 with step 1-2 of the plan: write the role/capability map in
+   `ops_agent/actors.py`, then migration `0004` (workspaces, staged
+   `customers.workspace_id`), with tests for guessed/mismatched IDs.
+3. Stop after Feature 4 and report. **Do not start Feature 5** without the
+   owner's explicit approval.
+
+Owner instruction 2026-12-17 12:17: after compaction, read this file and the
+relevant guide sections, check the working tree and resume from this next
+step; if Feature 4 is complete, report and wait.
+
+</details>
+
 ## 1. Current flow (as implemented)
 
 ```text
@@ -22,37 +185,38 @@ operator CLI (scripts/agent_demo.py)
   -> run_agent() bounded loop            ops_agent/agent.py:189
      -> model.next_turn()                OpenAIModel (agent.py:78) or LocalChatModel (local_model.py:17)
      -> execute_tool() two tools only    ops_agent/agent.py:164
-        list_payments  -> HTTP GET  /payments            main.py:112
-        propose_refund -> HTTP POST /refund-proposals    main.py:144  -> proposal status "pending"
+        list_payments  -> HTTP GET  /payments            local worker, scoped evidence
+        propose_refund -> HTTP POST /refund-proposals    new or reused pending proposal
   <- AgentResult (only backend-confirmed proposals are reported)
-human (separately, any HTTP client, no identity)
-  -> POST /refund-proposals/{id}/approve                 main.py:159  -> one simulated refund row
+human reviewer (separate authorized request with version and Idempotency-Key)
+  -> POST /refund-proposals/{id}/approve                 ops_agent/review.py -> one simulated refund
 ```
 
-There is no case, run, reviewer, audit or idempotency record yet. The agent
+There is no durable case or run yet. Review, audit and idempotency records
+commit together. The agent
 reaches the backend only over HTTP, so it cannot bypass server checks, and it
 has no approval tool (`agent.py` TOOLS;
 `tests/test_agent.py::test_yes_cannot_invoke_approval_tool`).
 
 ### Where the backend enforces eligibility
 
-- `is_duplicate()` — `ops_agent/main.py:93`. A payment is eligible only if it is
+- `evaluate()` in `ops_agent/policy.py`. A payment is eligible only if it is
   `captured`, its amount and currency equal its invoice's, and another
   `captured` payment exists on the **same invoice** with the same amount,
   currency and `payment_method` and a strictly earlier `captured_at`.
   Equal amounts on different invoices are never duplicates.
-- `create_proposal()` — `main.py:145`: scoped to `DEMO_CUSTOMER_ID` (404 for
-  other customers), locks the payment row (`FOR UPDATE`), rejects ineligible or
-  already-refunded payments with 409.
-- `approve_proposal()` — `main.py:160`: locks the payment, replays an existing
-  refund for the same proposal, 409 for a refund from another proposal, rechecks
-  `is_duplicate()`, then inserts the refund and sets `approved` in one commit.
+- `create_proposal()` in `ops_agent/main.py`: workspace-scoped (also limited to
+  the seeded customer for local personas); locks invoice then payment; checks
+  eligibility before creation or reuse. Three or more captures require manual review.
+- `approve()` in `ops_agent/review.py`: checks scoped access, locks invoice,
+  payment and proposal, enforces separation, then handles authorized key
+  replay or validates version and evidence before committing a new decision.
 - Database: `uq_refunds_payment` and `uq_refunds_proposal`
   (`alembic/versions/0001_simulated_refunds.py:64-65`) make a second refund for
   the same payment impossible; composite FK `fk_refund_proposal_payment` ties a
   refund to its proposal's payment.
 
-### Current policy table (from code and non-reserved tests)
+### Original audit policy table (historical, before Feature 3)
 
 | Evidence | Current behavior | Source |
 |---|---|---|
@@ -86,33 +250,33 @@ has no approval tool (`agent.py` TOOLS;
 
 | Guide area | Status | Evidence / gap |
 |---|---|---|
-| §3 Backend: FastAPI + PostgreSQL + Alembic + seed | partial | `main.py`, `0001` migration, `seed.py`. Integration tests exist but were **skipped** in this audit (no disposable database; see Baseline). |
+| §3 Backend: FastAPI + PostgreSQL + Alembic + seed | verified | Local setup through 0004 and repeat seed; original baseline below is historical. |
 | §3 Hosted / Ollama results, dataset v1.1, QLoRA pilot | preserved | Files present; hashes below. Reports not re-run. |
-| §4 Modular layout (api/domain/services) | missing | Single module `main.py`. |
+| §4 Modular layout (api/domain/services) | partial | `main.py`, `actors.py`, `oidc.py`, `policy.py`, `review.py`; case/run services not started. |
 | §4 Durable runs + worker process | missing | Agent runs only in-process from CLI/runner. |
-| §5 Typed settings loader | missing | `os.getenv` scattered: `database.py:13`, `agent.py:81-83`, `local_model.py:19-34`. |
-| §5 Doctor command | partial | `scripts/check_db.py` (SELECT 1), `scripts/check_model.py` (**makes a billable request**). No unified local-only doctor. |
+| §5 Typed settings loader | verified | `ops_agent/settings.py` and `tests/test_settings.py`; API startup enforces identity settings. Legacy model adapters deferred to Feature 7. |
+| §5 Doctor command | verified | `scripts/dev.ps1 doctor` checked loopback DB and migration head without inference. |
 | §5 Local PostgreSQL / separate test DB | verified | Feature 2: `compose.yaml`, `scripts/dev.ps1`, `ops_agent` + `ops_agent_test` DBs; fresh setup, repeat seed, tests and restart drill run 2026-12-16. |
 | §3 Backend integration tests (concurrency, replay, rollback) | verified | First run in this checkout: `tests/test_integration.py` 15/15 against local PostgreSQL (Feature 2); 25/25 after Feature 3. |
-| §5 `.env.example` | partial | Only `DATABASE_URL`, `OPENAI_API_KEY`, `OPENAI_MODEL`. |
+| §5 `.env.example` | verified | Includes runtime, test DB, provider and shared identity settings. |
 | §5 Mock provider for app runtime | partial | Scripted mock exists only in `scripts/run_scenarios.py` (`--agent mock`). |
 | §6 Domain policy module | verified | `ops_agent/policy.py` (Feature 3), used by proposal creation and approval. |
 | §6 Case / run / tool-event / audit / idempotency tables | partial | `audit_events` (append-only trigger) and `idempotency_keys` added in Feature 3b (migration 0003). Case, run and tool-event tables still missing (Feature 5). |
 | §6 Proposal states | verified | `pending` → `approved` / `rejected` / `invalidated`, with `version`, `decision_reason`, `decided_by`, `decided_at` (Feature 3b). No `expired` state yet (no expiry policy defined). |
 | §6 One pending proposal per payment | verified | Partial unique index `uq_refund_proposals_one_pending` (migration 0002); reuse returns 200 `reused: true` (Feature 3). |
 | §6 Atomic approval with lock + recheck | verified | Lock order invoice → payment → proposal; eligibility + evidence fingerprint rechecked (Feature 3). |
-| §6 Idempotency-Key, expected_version, reviewer identity | partial | Key + expected_version verified (Feature 3b). Reviewer is the server-side local demo persona (`ops_agent/actors.py`); server-verified identity is Feature 4. |
-| §6 Workspace / tenant scoping | partial | Hardcoded `DEMO_CUSTOMER_ID` (`ops_agent/demo.py:3`). No workspace concept. |
-| §7 `/api/v1/*` contract, error envelope, health | partial | Legacy routes only: `/payments`, `/refund-proposals`, `/refunds`, approve. `/health/live` and `/health/ready` added in Feature 2 (`tests/test_health.py`). |
+| §6 Idempotency-Key, expected_version, reviewer identity | verified | Live role and workspace checked before key replay. Revoked reviewers receive 403, including through aliases. |
+| §6 Workspace / tenant scoping | verified | `Customer.workspace_id`, membership and SQL predicates on every existing business route. No nested case resources yet. |
+| §7 `/api/v1/*` contract, error envelope, health | partial | `/me`, payments, proposals, review and refunds under `/api/v1`; same handlers as legacy paths. Public health. Cases/runs, pagination and final error envelope remain. |
 | §8 Provider-neutral contract | partial | `Model` protocol (`agent.py:70`) with OpenAI and local adapters. Bounds 4 model calls / 4 tools per call (`agent.py:15-16`); the guide's product bounds (6 turns / 8 tools / deadline) are not present. |
 | §8 Loopback-only local endpoint | verified | `local_model.py:37-43`; `tests/test_local_model.py` passed. |
 | §8 Hosted calls explicitly enabled | missing | Hosted adapter runs whenever a key is configured; no `ALLOW_HOSTED_CALLS`. |
 | §9 Operator console (web/) | missing | No frontend. |
-| §10 Identity / roles / OIDC | partial | Review routes resolve the actor server-side and fail closed (401) outside `AUTH_MODE=local_demo`; local demo is loopback-only. No OIDC yet (Feature 4). Proposal creation and read routes are still unauthenticated. |
+| §10 Identity / roles / OIDC | verified locally | Loopback personas and shared auth code + PKCE tested with fake provider transport. Live provider, TLS and browser not verified. |
 | §11 QLoRA diagnostic command | missing | `training/pilot.py`, `training/qlora.py` exist; no read-only diagnostic. |
 | §12 Test matrix | partial | See Baseline. |
-| §13 dev.ps1, CI, container, recovery drills | missing | None present. |
-| §15 docs/architecture, operations, owner-setup, evaluation | missing | README only. |
+| §13 dev.ps1, CI, container, recovery drills | partial | Local scripts verified; CI, packaging and remaining drills deferred. |
+| §15 docs/architecture, operations, owner-setup, evaluation | partial | README setup and this log; final handoff deferred. |
 
 ## 3. Held-out boundary and safe test selection
 
@@ -200,8 +364,8 @@ SHA-256 computed during the audit (nothing regenerated):
 | 2 | Local PostgreSQL via pinned container, disposable test DB, seed, `scripts/dev.ps1` (M1) | **verified** |
 | 3 | Eligibility policy module, D1 manual review, D2 one pending proposal, stale-evidence approval, migration 0002 (M2, part) | **verified** |
 | 3b | Reject, invalidate, expected_version, approval Idempotency-Key, append-only audit, fail-closed legacy proposals, migration 0003 (M2, rest) | **verified** |
-| 4 | Identity and authorization: local personas, shared mode fail-closed (M3) | not started |
-| 5 | Cases, durable runs, worker with leases, mock provider (M4) | not started |
+| 4 | Identity and authorization: roles/capabilities, workspaces, local personas, shared mode fail-closed, legacy routes secured (M3) | **verified locally** — 132 tests passed; live IdP unverified |
+| 5 | Cases, durable runs, worker with leases, two-tool gateway, mock provider and recovery (M4) | not started; requires explicit owner approval |
 | 6 | Operator UI in `web/` (M5) | not started |
 | 7 | Provider integration hardening (M6) | not started |
 | 8 | Evaluation catalog and read-only QLoRA diagnostic (M7) | not started |
@@ -623,3 +787,77 @@ Known limits:
 
 Next action (after owner says "continue"): Feature 4 - identity and
 authorization.
+
+### Feature 4 — identity and workspace permissions (2026-12-17)
+
+Scope: guide §§4, 6, 7, 10, 12 and §14 M3. Local implementation verified;
+no real provider, staging or production readiness claim.
+
+- `ops_agent/actors.py`, `ops_agent/main.py`: explicit loopback personas,
+  server capability checks, workspace SQL predicates, `/api/v1/me` and
+  matching v1/legacy handlers. Analyst: evidence/history + propose; reviewer:
+  evidence/history + decisions; auditor: completed history only; local worker:
+  evidence + propose only. Missing identity 401, missing permission 403,
+  inaccessible objects 404. No client actor/role or IdP role grants access.
+  Body limits and safe validation errors; denial logs contain request ID and
+  reason, not credentials.
+- `ops_agent/models.py`, `alembic/versions/0004_workspace_identity.py`:
+  workspaces, memberships keyed by issuer/subject/workspace, expiring login
+  sessions, staged customer backfill, nullable historical `created_by`.
+  Unknown customers block migration. Lossy downgrade refuses; restore a
+  pre-upgrade backup rather than discarding identity data. No demo member
+  is provisioned for shared use.
+- `ops_agent/review.py`: recheck session and membership under shared locks
+  in the business transaction; keep those locks across uniqueness races via
+  savepoints. Scope and reviewer separation precede receipt lookup. Same
+  actor/key/request replays even across aliases; another reviewer cannot
+  use that key to recover someone else's receipt. Role demotion or membership
+  deletion denies replay. Unknown initiator in shared mode requires
+  invalidation and fresh investigation, not fabricated provenance.
+- `ops_agent/oidc.py`, `ops_agent/settings.py`, `pyproject.toml`: startup
+  validation, HTTPS discovery, Authlib code grant + S256, state and nonce,
+  RS256 via joserfc, issuer/audience/expiry checks, signed short-lived login
+  cookie, rotated opaque session handle, server-side logout, same-origin +
+  CSRF checks. Workspace is requested at login and verified against membership.
+  `form_post` keeps authorization codes out of request URLs. No provider
+  tokens or roles stored in login sessions.
+- `ops_agent/demo.py`, `ops_agent/seed.py`, `ops_agent/agent.py`,
+  `scripts/run_scenarios.py`, `scripts/generate_sft_dataset.py` and
+  `scripts/dev.ps1`: scoped synthetic seeds, local worker tool calls,
+  separate reviewer headers and loopback launcher without proxy headers.
+  `README.md` and `.env.example` cover owner setup. No new ignore rules
+  needed: `.env` and `.env.postgres` verified ignored and untracked.
+
+Verification on local PostgreSQL (`ops_agent_test` isolated schemas):
+
+1. Before edits `.\scripts\dev.ps1 test -PytestArgs tests\test_integration.py`
+   -> **43 passed**. Initial regression run caught a 403 caused by the
+   in-process test client's different peer and Host names; corrected and
+   re-ran integration/settings/health -> **76 passed**.
+2. `tests/test_integration.py` adds 11 tests including both route families,
+   cross-workspace guesses, role changes, spoofing, legacy receipt upgrade,
+   rollback on unknown customer, reviewer separation, revoked replay,
+   session rotation/logout/expiry, CSRF, canary redaction, IdP outage and two
+   reviewers racing (one success, one conflict, one refund and one audit).
+   OIDC transport replaced locally; real generated RSA signatures and negative
+   state/nonce/issuer/audience/expiry/signature checks. No external login.
+3. Final `.\scripts\dev.ps1 test -PytestArgs tests\test_health.py,tests\test_settings.py,tests\test_agent.py,tests\test_local_model.py,tests\test_integration.py,tests\test_sft_dataset.py,tests\test_sft_v11.py`
+   -> **132 passed, 0 failed, 0 skipped**, one Starlette TestClient HTTPX
+   deprecation warning. Plain and `--agent mock` scenarios **3/3 each**.
+4. `.\scripts\dev.ps1 setup`, `doctor` and `pip check` passed; demo 0003 ->
+   0004, unchanged 4/0/0/0/0 payment/proposal/refund/audit/key counts.
+   Live Uvicorn loopback read-only smoke: readiness, unauthenticated 401,
+   all four personas and both payment paths verified. Temporary server stopped.
+5. Pyright using `.venv` passed the identity/backend, migration and scenario
+   modules. Wider selection still reports 14 diagnostics on unchanged lines:
+   OpenAI parameters in `ops_agent/agent.py`, optional ORM lookups in
+   `tests/test_integration.py` and mock call signatures in `tests/test_settings.py`.
+   VS Code had `.venv-qlora` selected (missing app authentication imports);
+   left it unchanged. Python 3.10 auth dependency resolution dry-run passed,
+   not a Python 3.10 runtime test.
+
+Unverified: live IdP/TLS/browser and proxy configuration, upstream account
+revocation without local membership removal, deployment-specific DB grants,
+future nested case/run permissions, reserved benchmark compatibility. No
+Neon, hosted inference, training, benchmark collection or report changes.
+Next: wait for explicit approval before Feature 5. No Git writes by the agent.

@@ -1,27 +1,39 @@
+import base64
+import hashlib
 import os
+import time
 import uuid
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
 from pathlib import Path
 from threading import Barrier
+from urllib.parse import parse_qs, urlsplit
 
+import httpx
 import pytest
 from alembic import command
 from alembic.config import Config
 from fastapi.testclient import TestClient
+from joserfc import jwt
+from joserfc.jwk import RSAKey
 from sqlalchemy import event, func, inspect, select, text
 from sqlalchemy.exc import DBAPIError, IntegrityError, SQLAlchemyError
 from sqlalchemy.orm import Session, sessionmaker
 
+from ops_agent.actors import SESSION_COOKIE
 from ops_agent.database import create_database_engine
 from ops_agent.demo import demo_id
 from ops_agent.main import app
 from ops_agent.migration_errors import MigrationBlocked
-from ops_agent.models import AuditEvent, Customer, IdempotencyKey, Invoice, Payment, Refund, RefundProposal
-
-HEAD = "0003_review_decisions"
+from ops_agent.models import (
+    AuditEvent, Customer, IdempotencyKey, Invoice, LoginSession, Membership, Payment, Refund, RefundProposal, Workspace,
+)
 from ops_agent.seed import seed
+from ops_agent.settings import SettingsError
 
+HEAD = "0004_workspace_identity"
+ANALYST = {"X-Demo-Persona": "analyst"}
+LOCAL_REVIEW = {"X-Demo-Persona": "reviewer"}
 ROOT = Path(__file__).resolve().parent.parent
 
 
@@ -61,20 +73,21 @@ def clear_data(database):
     with Session(engine) as session, session.begin():
         # audit_events is append-only (row DELETE is blocked); TRUNCATE is the test reset.
         session.execute(text("TRUNCATE audit_events, idempotency_keys"))
-        for model in (Refund, RefundProposal, Payment, Invoice, Customer):
+        for model in (Refund, RefundProposal, Payment, Invoice, Customer, LoginSession, Membership):
             session.query(model).delete()
+        session.query(Workspace).filter(Workspace.id != "local-demo").delete()
         seed(session)
 
 
 @pytest.fixture
-def client(database):
+def client(database, monkeypatch):
     engine, _ = database
     app.state.session_factory = sessionmaker(engine, expire_on_commit=False)
-    app.state.auth_mode = "local_demo"
-    with TestClient(app) as test_client:
+    monkeypatch.setenv("APP_ENV", "test")
+    monkeypatch.setenv("AUTH_MODE", "local_demo")
+    with TestClient(app, headers=LOCAL_REVIEW) as test_client:
         yield test_client
     del app.state.session_factory
-    del app.state.auth_mode
 
 
 def refund_count(engine):
@@ -96,7 +109,7 @@ def add_capture(engine, name, day, status="captured", invoice="duplicate-invoice
 
 
 def create_proposal(client, payment):
-    return client.post("/refund-proposals", json={"payment_id": str(payment)})
+    return client.post("/refund-proposals", json={"payment_id": str(payment)}, headers=ANALYST)
 
 
 def approve(client, proposal_id, version=1, key=None, **extra):
@@ -188,7 +201,7 @@ def test_concurrent_proposal_creation_reuses_one_pending(database, client):
     barrier = Barrier(2)
 
     def propose():
-        with TestClient(app) as concurrent_client:
+        with TestClient(app, headers=ANALYST) as concurrent_client:
             barrier.wait(timeout=10)
             response = concurrent_client.post("/refund-proposals",
                                               json={"payment_id": str(demo_id("duplicate-payment"))})
@@ -213,7 +226,7 @@ def test_concurrent_replay_of_same_proposal(database, client):
     key = f"concurrent-{uuid.uuid4()}"
 
     def approve_once():
-        with TestClient(app) as concurrent_client:
+        with TestClient(app, headers=LOCAL_REVIEW) as concurrent_client:
             barrier.wait(timeout=10)
             response = approve(concurrent_client, proposal["id"], key=key)
             return response.status_code, response.json()
@@ -255,7 +268,7 @@ def test_other_customer_is_not_visible_or_mutable(database, client):
     engine, _ = database
     customer_id, invoice_id, payment_id, proposal_id = (uuid.uuid4() for _ in range(4))
     with Session(engine) as session, session.begin():
-        session.add(Customer(id=customer_id, name="Other customer"))
+        session.add(Customer(id=customer_id, name="Other customer", workspace_id="local-demo"))
         session.flush()
         session.add(Invoice(id=invoice_id, customer_id=customer_id, amount_cents=2900, currency="CAD"))
         session.flush()
@@ -624,7 +637,7 @@ def test_concurrent_approvals_with_different_keys_refund_once(database, client):
     barrier = Barrier(2)
 
     def approve_once(key):
-        with TestClient(app) as concurrent_client:
+        with TestClient(app, headers=LOCAL_REVIEW) as concurrent_client:
             barrier.wait(timeout=10)
             response = approve(concurrent_client, proposal["id"], key=key)
             return response.status_code, response.json()
@@ -644,7 +657,7 @@ def test_approve_versus_reject_race_has_one_outcome(database, client, attempt):
     barrier = Barrier(2)
 
     def act(action):
-        with TestClient(app) as concurrent_client:
+        with TestClient(app, headers=LOCAL_REVIEW) as concurrent_client:
             barrier.wait(timeout=10)
             response = (approve(concurrent_client, proposal["id"]) if action == "approve"
                         else reject(concurrent_client, proposal["id"]))
@@ -729,14 +742,11 @@ def test_client_cannot_choose_actor_or_request_id(database, client):
 def test_review_actions_fail_closed_without_local_demo_auth(database, client):
     engine, _ = database
     proposal = create_proposal(client, demo_id("duplicate-payment")).json()
-    app.state.auth_mode = "oidc"
-    try:
-        for response in (approve(client, proposal["id"]), reject(client, proposal["id"]),
-                         invalidate(client, proposal["id"])):
-            assert response.status_code == 401
-            assert response.json()["reason"] == "authentication_required"
-    finally:
-        app.state.auth_mode = "local_demo"
+    del client.headers["X-Demo-Persona"]
+    for response in (approve(client, proposal["id"]), reject(client, proposal["id"]),
+                     invalidate(client, proposal["id"])):
+        assert response.status_code == 401
+        assert response.json()["reason"] == "authentication_required"
     assert proposal_state(engine, proposal["id"]) == ("pending", 1, None, None)
     assert refund_count(engine) == 0 and audit_rows(engine) == []
 
@@ -762,8 +772,311 @@ def test_downgrade_refuses_to_drop_review_states(database, client):
     engine, config = database
     proposal = create_proposal(client, demo_id("duplicate-payment")).json()
     assert reject(client, proposal["id"]).status_code == 200
+    with pytest.raises(MigrationBlocked, match="initiator data"):
+        migrate(engine, config, "0003_review_decisions")
+    # Model a pre-0004 rejected row so the older downgrade guard is exercised too.
+    with engine.begin() as connection:
+        connection.execute(text("UPDATE refund_proposals SET created_by = NULL"))
     with pytest.raises(MigrationBlocked, match="rejected or invalidated"):
         migrate(engine, config, "0002_one_pending_proposal")
     with engine.connect() as connection:
         assert connection.execute(text("SELECT version_num FROM alembic_version")).scalar_one() == HEAD
     assert proposal_state(engine, proposal["id"])[0] == "rejected"
+
+
+@pytest.mark.parametrize("prefix,proposals", [("", "/refund-proposals"), ("/api/v1", "/api/v1/proposals")])
+def test_route_permissions_and_history(database, client, prefix, proposals):
+    engine, _ = database
+    payment = {"payment_id": str(demo_id("duplicate-payment"))}
+    created = client.post(proposals, json=payment, headers=ANALYST)
+    assert created.status_code == 201 and created.json()["created_by"] == "local-demo:analyst"
+    path = f"{proposals}/{created.json()['id']}"
+    actions = [(proposals, payment), (path + "/approve", {"expected_version": 1}),
+               (path + "/reject", {"expected_version": 1, "reason": "other"}),
+               (path + "/invalidate", {"expected_version": 1})]
+    reads = [prefix + "/payments", proposals, path, prefix + "/refunds"]
+    del client.headers["X-Demo-Persona"]
+    for route in reads + ["/api/v1/me"]:
+        assert client.get(route).status_code == 401
+    for route, body in actions:
+        assert client.post(route, json=body).status_code == 401
+    for persona in ("analyst", "reviewer", "auditor", "worker"):
+        headers = {"X-Demo-Persona": persona, "X-Role": "reviewer", "X-Actor-Id": "admin"}
+        me = client.get("/api/v1/me", headers=headers).json()
+        assert me["actor_id"] == f"local-demo:{persona}" and me["workspace"] == "local-demo"
+        assert ("review" in me["capabilities"]) == (persona == "reviewer")
+        for route in reads:
+            expected = 200
+            if (persona == "auditor" and route == reads[0]) or (persona == "worker" and route != reads[0]):
+                expected = 403
+            if persona == "auditor" and route == path:
+                expected = 404
+            assert client.get(route, headers=headers).status_code == expected
+        for route, body in actions:
+            if route == proposals and persona in ("analyst", "worker"):
+                reused = client.post(route, json=body, headers=headers)
+                assert reused.status_code == 200 and reused.json()["created_by"] == "local-demo:analyst"
+            elif route == proposals or persona != "reviewer":
+                assert client.post(route, json=body, headers=headers).status_code == 403
+    assert client.post(proposals, headers=ANALYST, json={**payment, "role": "reviewer"}).status_code == 422
+    auditor = {"X-Demo-Persona": "auditor"}
+    assert client.get(proposals, headers=auditor).json() == []
+    assert refund_count(engine) == 0 and not audit_rows(engine)
+    response = client.post(path + "/reject", headers=LOCAL_REVIEW, json=actions[2][1])
+    assert response.status_code == 200
+    assert client.get(path, headers=auditor).json()["status"] == "rejected"
+
+
+def test_local_identity_requires_loopback_and_explicit_persona(client, caplog):
+    with TestClient(app, client=("192.0.2.1", 5000), base_url="http://127.0.0.1") as remote:
+        assert remote.get("/payments", headers=ANALYST).status_code == 403
+    assert client.get("/payments", headers={"Host": "example.invalid"}).status_code == 403
+    assert client.get("/payments", headers={"Origin": "https://example.invalid"}).status_code == 403
+    assert client.get("/auth/login?workspace=local-demo").status_code == 404
+    assert client.get("/payments", headers={"X-Demo-Persona": "admin"}).status_code == 401
+    canary = "fake-sensitive-canary"
+    headers = {**ANALYST, "Authorization": f"Bearer {canary}", "Cookie": f"example={canary}"}
+    denied = client.get("/payments", headers={**headers, "X-Demo-Persona": "invalid"})
+    assert denied.status_code == 401 and denied.headers["X-Request-ID"] in caplog.text
+    response = client.post("/refund-proposals", headers=headers, json={"actor": canary})
+    assert response.status_code == 422 and response.headers["X-Request-ID"] == response.json()["request_id"]
+    assert canary not in caplog.text + response.text
+    assert client.post("/refund-proposals", headers=headers, content=b"x" * 16385).status_code == 413
+
+
+def test_workspace_upgrade_preserves_receipts_and_blocks_unknown_customers(database, client):
+    engine, config = database
+    proposal = create_proposal(client, demo_id("duplicate-payment")).json()
+    receipt = approve(client, proposal["id"], key="pre-migration").json()
+    with engine.begin() as conn:
+        conn.execute(text("UPDATE refund_proposals SET created_by = NULL"))
+    migrate(engine, config, "0003_review_decisions")
+    foreign = uuid.uuid4()
+    try:
+        with engine.begin() as conn:
+            conn.execute(text("INSERT INTO customers (id, name) VALUES (:id, 'Unassigned')"), {"id": foreign})
+        with pytest.raises(MigrationBlocked, match="explicit workspace"):
+            migrate(engine, config, "head")
+        with engine.connect() as conn:
+            assert conn.scalar(text("SELECT count(*) FROM customers")) == 2
+            assert conn.scalar(text("SELECT version_num FROM alembic_version")) == "0003_review_decisions"
+    finally:
+        with engine.begin() as conn:
+            conn.execute(text("DELETE FROM customers WHERE id = :id"), {"id": foreign})
+        migrate(engine, config, "head")
+    assert client.get("/refund-proposals").json()[0]["created_by"] is None
+    assert approve(client, proposal["id"], key="pre-migration").json() == receipt
+    assert len(audit_rows(engine)) == key_count(engine) == refund_count(engine) == 1
+
+
+ISSUER = "https://idp.example"
+ORIGIN = "https://console.example"
+
+
+@pytest.fixture(scope="module")
+def signing_key():
+    return RSAKey.generate_key(auto_kid=True)
+
+
+@pytest.fixture
+def shared(database, monkeypatch, signing_key):
+    """Exercise the real code flow and token validation; only the provider transport is fake."""
+    engine, _ = database
+    config = {"APP_ENV": "shared", "AUTH_MODE": "oidc", "OIDC_CLIENT_ID": "ops",
+              "OIDC_CLIENT_SECRET": "mock-client-canary", "OIDC_ISSUER": ISSUER,
+              "OIDC_REDIRECT_URI": ORIGIN + "/auth/callback", "SESSION_SECRET": uuid.uuid4().hex + uuid.uuid4().hex}
+    for name, value in config.items():
+        monkeypatch.setenv(name, value)
+    monkeypatch.setattr(app.state, "session_factory", sessionmaker(engine, expire_on_commit=False), raising=False)
+    with Session(engine) as session, session.begin():
+        session.add(Workspace(id="other"))
+        session.flush()
+        for subject, role, workspace in (
+            ("a", "analyst", "local-demo"), ("r", "reviewer", "local-demo"),
+            ("r2", "reviewer", "local-demo"), ("other", "reviewer", "other"), ("b", "analyst", "other"),
+        ):
+            session.add(Membership(issuer=ISSUER, subject=subject, workspace_id=workspace, role=role))
+
+    codes = {}
+
+    def provider(_transport, request):
+        assert request.url.host == "idp.example"
+        if request.url.path == "/.well-known/openid-configuration":
+            return httpx.Response(200, json={"issuer": ISSUER, "authorization_endpoint": ISSUER + "/authorize",
+                                              "token_endpoint": ISSUER + "/token", "jwks_uri": ISSUER + "/keys"})
+        if request.url.path == "/keys":
+            return httpx.Response(200, json={"keys": [signing_key.as_dict()]})
+        assert request.url.path == "/token" and request.method == "POST"
+        form = parse_qs(request.content.decode())
+        assert request.headers["authorization"].startswith("Basic ")
+        assert form["grant_type"] == ["authorization_code"]
+        params, subject, overrides, key = codes.pop(form["code"][0])
+        digest = hashlib.sha256(form["code_verifier"][0].encode()).digest()
+        assert base64.urlsafe_b64encode(digest).decode().rstrip("=") == params["code_challenge"][0]
+        assert form["redirect_uri"] == [config["OIDC_REDIRECT_URI"]]
+        now = int(time.time())
+        claims = {"iss": ISSUER, "sub": subject, "aud": "ops", "iat": now, "exp": now + 600,
+                  "nonce": params["nonce"][0], "role": "reviewer", **overrides}
+        signed = jwt.encode({"alg": "RS256", "kid": signing_key.kid}, claims, key)
+        return httpx.Response(200, json={"token_type": "Bearer", "access_token": "fake-token-canary",
+                                         "id_token": signed})
+
+    monkeypatch.setattr(httpx.HTTPTransport, "handle_request", provider)
+
+    def sign_in(subject, workspace="local-demo", *, expected=303, bad_state=False, key=signing_key,
+                browser=None, **overrides):
+        browser = browser or TestClient(app, base_url=ORIGIN, follow_redirects=False)
+        start = browser.get("/auth/login", params={"workspace": workspace})
+        assert start.status_code == 303
+        params = parse_qs(urlsplit(start.headers["location"]).query)
+        assert params["code_challenge_method"] == ["S256"] and params["response_mode"] == ["form_post"]
+        assert params["response_type"] == ["code"] and params["scope"] == ["openid"]
+        code = uuid.uuid4().hex
+        codes[code] = params, subject, overrides, key
+        response = browser.post("/auth/callback", data={"state": "wrong" if bad_state else params["state"][0],
+                                                        "code": code})
+        assert response.status_code == expected, response.text
+        if expected == 303:
+            cookie = response.headers["set-cookie"]
+            assert "Secure" in cookie and "HttpOnly" in cookie and "SameSite=lax" in cookie
+            me = browser.get("/api/v1/me")
+            assert me.status_code == 200 and me.json()["workspace"] == workspace
+            browser.headers.update({"Origin": ORIGIN, "X-CSRF-Token": me.json()["csrf_token"]})
+        else:
+            assert browser.get("/api/v1/me").status_code == 401
+        return browser
+
+    with TestClient(app, base_url=ORIGIN) as anonymous:
+        assert anonymous.get("/payments", headers=ANALYST).status_code == 401
+        yield sign_in
+
+
+def test_shared_startup_refuses_demo_mode(monkeypatch):
+    monkeypatch.setenv("APP_ENV", "shared")
+    monkeypatch.setenv("AUTH_MODE", "local_demo")
+    with pytest.raises(SettingsError, match="AUTH_MODE=oidc"), TestClient(app):
+        pytest.fail("Shared mode started with local authentication")
+
+
+def test_oidc_claims_state_and_workspace_binding(shared, caplog):
+    shared("a", bad_state=True, expected=401)
+    shared("a", key=RSAKey.generate_key(), expected=401)
+    for claims in ({"nonce": "wrong"}, {"iss": "https://elsewhere.example"}, {"exp": 1},
+                   {"aud": "other", "azp": "ops"}):
+        shared("a", expected=401, **claims)
+    shared("a", workspace="other", expected=403)
+    shared("unassigned", expected=403)
+    assert "fake-token-canary" not in caplog.text and "mock-client-canary" not in caplog.text
+
+
+def test_oidc_outage_is_redacted(shared, monkeypatch, caplog):
+    def unavailable(_transport, request):
+        return httpx.Response(503, text="private-provider-canary")
+
+    monkeypatch.setattr(httpx.HTTPTransport, "handle_request", unavailable)
+    with TestClient(app, base_url=ORIGIN) as browser:
+        response = browser.get("/auth/login?workspace=local-demo")
+        assert response.status_code == 503 and response.json()["reason"] == "identity_unavailable"
+        assert "private-provider-canary" not in response.text + caplog.text
+        assert browser.get("/payments", headers=ANALYST).status_code == 401
+
+
+def test_shared_rotation_csrf_logout_and_expiry(database, shared):
+    engine, _ = database
+    user = shared("a")
+    old = user.cookies[SESSION_COOKIE]
+    user = shared("a", browser=user)
+    assert user.cookies[SESSION_COOKIE] != old
+    with TestClient(app, base_url=ORIGIN) as stale:
+        stale.cookies.set(SESSION_COOKIE, old)
+        assert stale.get("/api/v1/me").status_code == 401
+    payload = {"payment_id": str(demo_id("duplicate-payment"))}
+    for headers in ({"Origin": "https://foreign.example"}, {"X-CSRF-Token": "wrong"}, {"Origin": ""}):
+        assert user.post("/refund-proposals", json=payload, headers=headers).status_code == 403
+    assert pending_count(engine) == 0
+    handle = user.cookies[SESSION_COOKIE]
+    assert user.post("/auth/logout").status_code == 204
+    user.cookies.set(SESSION_COOKIE, handle)
+    assert user.get("/payments").status_code == 401
+    expired = shared("r")
+    with engine.begin() as connection:
+        connection.execute(text("UPDATE login_sessions SET expires_at = now() - interval '1 minute'"))
+    assert expired.get("/refunds").status_code == 401
+
+
+def test_shared_workspace_separation_and_revoked_receipt(database, shared):
+    engine, _ = database
+    analyst, reviewer, other = shared("a"), shared("r"), shared("other", "other")
+    payment = {"payment_id": str(demo_id("duplicate-payment"))}
+    proposal = analyst.post("/api/v1/proposals", json=payment).json()
+    assert proposal["created_by"] == analyst.get("/api/v1/me").json()["actor_id"]
+    paths = [f"{prefix}/{proposal['id']}" for prefix in ("/refund-proposals", "/api/v1/proposals")]
+    key = "shared-approval"
+    assert approve(analyst, proposal["id"], key=key).status_code == 403
+    assert shared("b", "other").post("/refund-proposals", json=payment).status_code == 404
+    for path in paths:
+        assert other.get(path).status_code == 404
+        for action in ("approve", "reject", "invalidate"):
+            body: dict[str, int | str] = {"expected_version": 1}
+            if action == "reject":
+                body["reason"] = "other"
+            assert other.post(f"{path}/{action}", json=body, headers={"Idempotency-Key": key}).status_code == 404
+    with Session(engine) as session, session.begin():
+        session.get_one(Membership, (ISSUER, "a", "local-demo")).role = "reviewer"
+    for response in (approve(analyst, proposal["id"]), reject(analyst, proposal["id"])):
+        assert response.status_code == 403 and response.json()["reason"] == "reviewer_separation"
+    receipt = approve(reviewer, proposal["id"], key=key)
+    assert receipt.status_code == 200
+    for route in ("/payments", "/refund-proposals", "/refunds", "/api/v1/payments", "/api/v1/proposals",
+                  "/api/v1/refunds"):
+        assert other.get(route).json() == []
+    assert approve(other, proposal["id"], key=key).status_code == 404
+    assert approve(shared("r2"), proposal["id"], key=key).status_code == 409
+    for role in ("reviewer", "analyst", None):
+        with Session(engine) as session, session.begin():
+            member = session.get_one(Membership, (ISSUER, "r", "local-demo"))
+            if role:
+                member.role = role
+            else:
+                session.delete(member)
+        for path in paths:
+            response = reviewer.post(path + "/approve", json={"expected_version": 1},
+                                     headers={"Idempotency-Key": key, "X-Role": "reviewer"})
+            if role == "reviewer":
+                assert response.headers["Idempotent-Replayed"] == "true" and response.json() == receipt.json()
+            else:
+                assert response.status_code == 403 and "Idempotent-Replayed" not in response.headers
+                assert receipt.json()["id"] not in response.text
+    assert reviewer.get("/refunds").status_code == 403
+    assert reviewer.get(paths[0]).status_code == 403
+    assert len(audit_rows(engine)) == refund_count(engine) == key_count(engine) == 1
+
+
+def test_shared_unknown_initiator_requires_invalidation(database, shared):
+    engine, _ = database
+    analyst, reviewer = shared("a"), shared("r")
+    payment = {"payment_id": str(demo_id("duplicate-payment"))}
+    proposal = analyst.post("/refund-proposals", json=payment).json()
+    with engine.begin() as conn:
+        conn.execute(text("UPDATE refund_proposals SET created_by = NULL"))
+    response = approve(reviewer, proposal["id"])
+    assert response.status_code == 409 and response.json()["reason"] == "proposal_initiator_unknown"
+    assert reject(reviewer, proposal["id"]).json()["reason"] == "proposal_initiator_unknown"
+    assert invalidate(reviewer, proposal["id"]).json()["decision_reason"] == "proposal_initiator_unknown"
+    assert analyst.post("/refund-proposals", json=payment).status_code == 201
+    assert refund_count(engine) == 0
+
+
+def test_two_verified_reviewers_commit_one_refund(database, shared):
+    engine, _ = database
+    proposal = shared("a").post("/refund-proposals", json={"payment_id": str(demo_id("duplicate-payment"))}).json()
+    reviewers = [shared("r"), shared("r2")]
+    barrier = Barrier(2)
+
+    def decide(browser):
+        barrier.wait(timeout=10)
+        return approve(browser, proposal["id"], key="two-reviewers").status_code
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        assert sorted(pool.map(decide, reviewers)) == [200, 409]
+    assert len(audit_rows(engine)) == refund_count(engine) == key_count(engine) == 1

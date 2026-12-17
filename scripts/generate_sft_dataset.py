@@ -19,7 +19,7 @@ from sqlalchemy.orm import Session, sessionmaker
 
 from ops_agent.agent import INSTRUCTIONS, TOOLS, ModelFailure, ToolCall, execute_tool
 from ops_agent.database import create_database_engine
-from ops_agent.demo import DEMO_CUSTOMER_ID
+from ops_agent.demo import DEMO_CUSTOMER_ID, LOCAL_DEMO_WORKSPACE
 from ops_agent.main import app
 from ops_agent.models import Customer, Invoice, Payment, Refund, RefundProposal
 if __package__:
@@ -103,7 +103,7 @@ def reset_and_seed(engine: Engine, case: Scenario) -> tuple[uuid.UUID | None, li
         if not isinstance(schema, str) or not schema.startswith("ops_agent_scenario_"):
             raise RuntimeError("Refusing to reset data outside an isolated scenario schema.")
         session.execute(text("TRUNCATE refunds, refund_proposals, payments, invoices, customers"))
-        session.add(Customer(id=DEMO_CUSTOMER_ID, name="Synthetic training customer"))
+        session.add(Customer(id=DEMO_CUSTOMER_ID, name="Synthetic training customer", workspace_id=LOCAL_DEMO_WORKSPACE))
         session.flush()
         for invoice in sorted({record[1] for record in records}):
             session.add(Invoice(id=invoice, customer_id=DEMO_CUSTOMER_ID,

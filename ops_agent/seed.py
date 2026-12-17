@@ -4,12 +4,12 @@ from sqlalchemy import select
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import Session
 
-from ops_agent.demo import DEMO_CUSTOMER_ID, demo_id
+from ops_agent.demo import DEMO_CUSTOMER_ID, LOCAL_DEMO_WORKSPACE, demo_id
 from ops_agent.models import Customer, Invoice, Payment
 
 
 def seed(session: Session) -> None:
-    customers = [{"id": DEMO_CUSTOMER_ID, "name": "Demo customer"}]
+    customers = [{"id": DEMO_CUSTOMER_ID, "name": "Demo customer", "workspace_id": LOCAL_DEMO_WORKSPACE}]
     invoices = [
         {"id": demo_id(name), "customer_id": DEMO_CUSTOMER_ID, "amount_cents": 2900, "currency": "CAD"}
         for name in ("duplicate-invoice", "legitimate-invoice-a", "legitimate-invoice-b")

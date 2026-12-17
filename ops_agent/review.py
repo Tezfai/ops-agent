@@ -20,10 +20,9 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from ops_agent import policy
-from ops_agent.actors import Actor
-from ops_agent.demo import DEMO_CUSTOMER_ID
+from ops_agent.actors import REVIEW, Actor, ActorDenied
 from ops_agent.errors import PolicyRefusal
-from ops_agent.models import AuditEvent, IdempotencyKey, Invoice, Payment, Refund, RefundProposal
+from ops_agent.models import AuditEvent, Customer, IdempotencyKey, Invoice, Payment, Refund, RefundProposal
 
 APPROVE_OPERATION = "approve_refund_proposal"
 REJECTION_REASONS = ("not_a_duplicate", "insufficient_evidence", "customer_withdrew", "other")
@@ -34,7 +33,7 @@ def not_found(kind: str) -> PolicyRefusal:
     return PolicyRefusal(404, "not_found", f"{kind} not found.")
 
 
-def lock_scoped_payment(session: Session, payment_id: uuid.UUID) -> tuple[Payment, Invoice] | None:
+def lock_scoped_payment(session: Session, payment_id: uuid.UUID, actor: Actor) -> tuple[Payment, Invoice] | None:
     """Lock invoice, then payment, re-reading both. Every writer uses this order.
 
     The invoice is the serialization point because eligibility depends on sibling
@@ -42,14 +41,15 @@ def lock_scoped_payment(session: Session, payment_id: uuid.UUID) -> tuple[Paymen
     outside the caller's scope is indistinguishable from a missing one.
     """
     invoice_id = session.scalar(
-        select(Payment.invoice_id).join(Invoice)
-        .where(Payment.id == payment_id, Invoice.customer_id == DEMO_CUSTOMER_ID)
+        select(Payment.invoice_id).join(Invoice).join(Customer)
+        .where(Payment.id == payment_id, actor.customer_scope())
+        .with_for_update(read=True, of=Customer)
     )
     if invoice_id is None:
         return None
     invoice = session.scalar(
-        select(Invoice).where(Invoice.id == invoice_id, Invoice.customer_id == DEMO_CUSTOMER_ID)
-        .with_for_update().execution_options(populate_existing=True)
+        select(Invoice).join(Customer).where(Invoice.id == invoice_id, actor.customer_scope())
+        .with_for_update(of=Invoice).execution_options(populate_existing=True)
     )
     payment = session.scalar(
         select(Payment).where(Payment.id == payment_id, Payment.invoice_id == invoice_id)
@@ -74,19 +74,29 @@ class Locked:
     invoice: Invoice
 
 
-def lock_proposal(session: Session, proposal_id: uuid.UUID) -> Locked:
+def lock_proposal(session: Session, proposal_id: uuid.UUID, actor: Actor) -> Locked:
+    actor.require(REVIEW)
     payment_id = session.scalar(
-        select(RefundProposal.payment_id).join(Payment).join(Invoice)
-        .where(RefundProposal.id == proposal_id, Invoice.customer_id == DEMO_CUSTOMER_ID)
+        select(RefundProposal.payment_id).join(Payment).join(Invoice).join(Customer)
+        .where(RefundProposal.id == proposal_id, actor.customer_scope())
     )
-    locked = lock_scoped_payment(session, payment_id) if payment_id is not None else None
+    locked = lock_scoped_payment(session, payment_id, actor) if payment_id is not None else None
     proposal = session.scalar(
-        select(RefundProposal).where(RefundProposal.id == proposal_id)
+        select(RefundProposal).where(RefundProposal.id == proposal_id, RefundProposal.payment_id == payment_id)
         .with_for_update().execution_options(populate_existing=True)
     ) if locked is not None else None
     if locked is None or proposal is None:
         raise not_found("Proposal")
+    if not actor.local and proposal.created_by == actor.actor_id:
+        raise ActorDenied(403, "reviewer_separation", "A different operator must review this proposal.")
     return Locked(proposal, *locked)
+
+
+def stale_reason(session: Session, actor: Actor, proposal: RefundProposal, payment: Payment,
+                 invoice: Invoice) -> str | None:
+    if not actor.local and proposal.created_by is None:
+        return "proposal_initiator_unknown"
+    return policy.staleness(session, proposal, payment, invoice)
 
 
 def refund_receipt(refund: Refund) -> dict:
@@ -97,7 +107,7 @@ def refund_receipt(refund: Refund) -> dict:
 def proposal_view(session: Session, proposal: RefundProposal, payment: Payment) -> dict:
     refund = session.scalar(select(Refund).where(Refund.proposal_id == proposal.id))
     return {
-        "id": proposal.id, "payment_id": proposal.payment_id, "status": proposal.status,
+        "id": proposal.id, "payment_id": proposal.payment_id, "status": proposal.status, "created_by": proposal.created_by,
         "amount_cents": payment.amount_cents, "currency": payment.currency, "version": proposal.version,
         "decision_reason": proposal.decision_reason, "decided_by": proposal.decided_by,
         "decided_at": proposal.decided_at, "refund": refund_receipt(refund) if refund else None,
@@ -159,32 +169,35 @@ def approve(session: Session, proposal_id: uuid.UUID, expected_version: int, key
         raise PolicyRefusal(422, "idempotency_key_required",
                             "Send an Idempotency-Key header of 8-200 characters (letters, digits, . _ : -).")
     request_hash = approval_request_hash(proposal_id, expected_version)
-    locked = lock_proposal(session, proposal_id)
+    locked = lock_proposal(session, proposal_id, actor)
     # Checked after the locks so a concurrent request with the same key has either committed or rolled back.
     stored = stored_key(session, actor, key)
     if stored is not None:
         return replay_or_conflict(stored, request_hash)
     require_pending(locked.proposal, expected_version)
-    stale = policy.staleness(session, locked.proposal, locked.payment, locked.invoice)
+    stale = stale_reason(session, actor, locked.proposal, locked.payment, locked.invoice)
     if stale is not None:
-        raise PolicyRefusal(409, stale, f"{policy.staleness_message(stale)} Refresh the case before reviewing.")
+        message = ("Proposal initiator is unknown. Invalidate it and investigate again."
+                   if stale == "proposal_initiator_unknown" else policy.staleness_message(stale))
+        raise PolicyRefusal(409, stale, f"{message} Refresh the case before reviewing.")
     refund = Refund(id=uuid.uuid4(), proposal_id=locked.proposal.id, payment_id=locked.payment.id,
                     amount_cents=locked.payment.amount_cents, currency=locked.payment.currency)
-    session.add(refund)
     receipt = refund_receipt(refund)
-    record_decision(session, locked, "approved", "approved", actor, "proposal_approved", correlation_id,
-                    {"refund_id": receipt["id"], "amount_cents": refund.amount_cents, "currency": refund.currency})
-    session.add(IdempotencyKey(workspace=actor.workspace, actor_id=actor.actor_id, operation=APPROVE_OPERATION,
-                               key=key, request_hash=request_hash, response_status=200, response_body=receipt))
     try:
-        session.commit()
+        # A uniqueness race must not release the session, membership or scope locks before replay.
+        with session.begin_nested():
+            session.add(refund)
+            record_decision(session, locked, "approved", "approved", actor, "proposal_approved", correlation_id,
+                            {"refund_id": receipt["id"], "amount_cents": refund.amount_cents, "currency": refund.currency})
+            session.add(IdempotencyKey(workspace=actor.workspace, actor_id=actor.actor_id, operation=APPROVE_OPERATION,
+                                       key=key, request_hash=request_hash, response_status=200, response_body=receipt))
     except IntegrityError:
         # Same key raced on another proposal (different invoice lock), or the ledger constraint fired.
-        session.rollback()
         stored = stored_key(session, actor, key)
         if stored is None:
             raise
         return replay_or_conflict(stored, request_hash)
+    session.commit()
     return 200, receipt, False
 
 
@@ -192,21 +205,25 @@ def reject(session: Session, proposal_id: uuid.UUID, expected_version: int, reas
            correlation_id: str | None) -> dict:
     if reason not in REJECTION_REASONS:
         raise PolicyRefusal(422, "invalid_rejection_reason", "Unknown rejection reason.")
-    locked = lock_proposal(session, proposal_id)
+    locked = lock_proposal(session, proposal_id, actor)
     require_pending(locked.proposal, expected_version)
+    if not actor.local and locked.proposal.created_by is None:
+        raise PolicyRefusal(409, "proposal_initiator_unknown", "Invalidate this proposal and investigate again.")
     record_decision(session, locked, "rejected", reason, actor, "proposal_rejected", correlation_id, {})
+    result = proposal_view(session, locked.proposal, locked.payment)
     session.commit()
-    return proposal_view(session, locked.proposal, locked.payment)
+    return result
 
 
 def invalidate(session: Session, proposal_id: uuid.UUID, expected_version: int, actor: Actor,
                correlation_id: str | None) -> dict:
-    locked = lock_proposal(session, proposal_id)
+    locked = lock_proposal(session, proposal_id, actor)
     require_pending(locked.proposal, expected_version)
-    stale = policy.staleness(session, locked.proposal, locked.payment, locked.invoice)
+    stale = stale_reason(session, actor, locked.proposal, locked.payment, locked.invoice)
     if stale is None:
         raise PolicyRefusal(409, "proposal_still_valid",
                             "Proposal still matches current evidence; approve or reject it instead.")
     record_decision(session, locked, "invalidated", stale, actor, "proposal_invalidated", correlation_id, {})
+    result = proposal_view(session, locked.proposal, locked.payment)
     session.commit()
-    return proposal_view(session, locked.proposal, locked.payment)
+    return result

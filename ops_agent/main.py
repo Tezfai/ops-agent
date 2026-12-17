@@ -6,19 +6,21 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Literal
 
-from fastapi import Depends, FastAPI, Header, HTTPException, Request, Response, status
+from fastapi import Depends, FastAPI, Form, Header, HTTPException, Query, Request, Response, status
+from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import exists, select, text
 from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 from sqlalchemy.orm import Session, sessionmaker
 
-from ops_agent import policy, review
-from ops_agent.actors import Actor, ActorDenied, resolve_reviewer
+from ops_agent import oidc, policy, review
+from ops_agent.actors import (
+    EVIDENCE, HISTORY, PROPOSE, REVIEW, SESSION_COOKIE, Actor, ActorDenied, csrf_token, resolve_actor,
+)
 from ops_agent.database import create_database_engine
-from ops_agent.demo import DEMO_CUSTOMER_ID
 from ops_agent.errors import PolicyRefusal
-from ops_agent.models import Invoice, Payment, Refund, RefundProposal
+from ops_agent.models import Customer, Invoice, Payment, Refund, RefundProposal
 from ops_agent.settings import load_settings
 
 logger = logging.getLogger(__name__)
@@ -37,6 +39,7 @@ class PaymentOut(BaseModel):
 
 
 class ProposalCreate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
     payment_id: uuid.UUID
 
 
@@ -48,6 +51,7 @@ class ProposalOut(BaseModel):
     amount_cents: int
     currency: str
     version: int
+    created_by: str | None = None
     decision_reason: str | None = None
     decided_by: str | None = None
     decided_at: datetime | None = None
@@ -83,17 +87,19 @@ class RejectRequest(ReviewRequest):
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    if not hasattr(app.state, "auth_mode"):
-        app.state.auth_mode = load_settings().auth_mode
-    if not hasattr(app.state, "session_factory"):
-        engine = create_database_engine()
-        app.state.session_factory = sessionmaker(engine, expire_on_commit=False)
-        try:
-            yield
-        finally:
-            engine.dispose()
-    else:
+    settings = load_settings()
+    settings.require_runtime_ready()
+    app.state.settings = settings
+    if hasattr(app.state, "session_factory"):
         yield
+        return
+    engine = create_database_engine(settings.database_url.reveal())
+    app.state.session_factory = sessionmaker(engine, expire_on_commit=False)
+    try:
+        yield
+    finally:
+        del app.state.session_factory
+        engine.dispose()
 
 
 app = FastAPI(title="Simulated refund backend", lifespan=lifespan)
@@ -143,16 +149,20 @@ def get_session(request: Request):
             raise HTTPException(status_code=503, detail="Database operation failed.") from None
 
 
-def customer_payment_query():
-    return select(Payment).join(Invoice).where(Invoice.customer_id == DEMO_CUSTOMER_ID)
-
-
 @app.middleware("http")
 async def request_id_middleware(request: Request, call_next):
     # Always server-generated; a client-supplied request ID is never trusted.
     request.state.request_id = uuid.uuid4().hex
-    response = await call_next(request)
+    length = request.headers.get("content-length", "0")
+    if request.method == "POST" and (not length.isdecimal() or len(length) > 6 or int(length) > 16384
+                                     or "transfer-encoding" in request.headers):
+        response = JSONResponse(status_code=413, content={"reason": "body_too_large",
+                                "detail": "Send a fixed-length body up to 16 KiB.", "request_id": request.state.request_id})
+    else:
+        response = await call_next(request)
     response.headers["X-Request-ID"] = request.state.request_id
+    response.headers["Cache-Control"] = "no-store"
+    response.headers["Referrer-Policy"] = "no-referrer"
     return response
 
 
@@ -169,12 +179,54 @@ async def policy_refusal_handler(request: Request, exc: PolicyRefusal):
 
 @app.exception_handler(ActorDenied)
 async def actor_denied_handler(request: Request, exc: ActorDenied):
+    logger.warning("Access denied: request_id=%s reason=%s", request_id(request), exc.reason)
     return JSONResponse(status_code=exc.status_code, content={
         "detail": exc.message, "reason": exc.reason, "request_id": request_id(request)})
 
 
-def reviewer(request: Request) -> Actor:
-    return resolve_reviewer(request)
+@app.exception_handler(RequestValidationError)
+async def validation_error(request: Request, _exc: RequestValidationError):
+    # FastAPI's default includes raw rejected inputs, including callback values.
+    return JSONResponse(status_code=422, content={"detail": "Invalid request.", "reason": "invalid_request",
+                                                   "request_id": request_id(request)})
+
+
+def current_actor(request: Request, session: Session = Depends(get_session)) -> Actor:
+    return resolve_actor(request, session)
+
+
+def require(capability: str):
+    def authorized(actor: Actor = Depends(current_actor)) -> Actor:
+        actor.require(capability)
+        return actor
+    return authorized
+
+
+reviewer = require(REVIEW)
+
+
+@app.get("/auth/login")
+def login(request: Request, workspace: str = Query(min_length=1, max_length=100)):
+    return oidc.login(request, workspace)
+
+
+@app.post("/auth/callback")
+def callback(request: Request, state: str = Form(min_length=1, max_length=256),
+             code: str = Form(min_length=1, max_length=8192), session: Session = Depends(get_session)):
+    return oidc.callback(request, session, state, code)
+
+
+@app.post("/auth/logout", status_code=204)
+def logout(request: Request, session: Session = Depends(get_session)):
+    return oidc.logout(request, session)
+
+
+@app.get("/api/v1/me")
+def me(request: Request, actor: Actor = Depends(current_actor)):
+    return {"actor_id": actor.actor_id, "actor_type": actor.actor_type, "role": actor.role,
+            "workspace": actor.workspace, "capabilities": sorted(actor.capabilities),
+            "simulation": "Synthetic data - simulated refunds",
+            "csrf_token": None if actor.local else csrf_token(request.app.state.settings, request.cookies[SESSION_COOKIE])}
 
 
 def is_duplicate(session: Session, payment: Payment) -> bool:
@@ -184,10 +236,11 @@ def is_duplicate(session: Session, payment: Payment) -> bool:
         policy.ELIGIBLE, policy.ALREADY_REFUNDED)
 
 
+@app.get("/api/v1/payments", response_model=list[PaymentOut])
 @app.get("/payments", response_model=list[PaymentOut])
-def list_payments(session: Session = Depends(get_session)):
+def list_payments(actor: Actor = Depends(require(EVIDENCE)), session: Session = Depends(get_session)):
     refunded = exists(select(Refund.id).where(Refund.payment_id == Payment.id)).label("refunded")
-    rows = session.execute(customer_payment_query().add_columns(refunded)
+    rows = session.execute(select(Payment, refunded).join(Invoice).join(Customer).where(actor.customer_scope())
                            .order_by(Payment.captured_at, Payment.id)).all()
     return [
         {"id": payment.id, "invoice_id": payment.invoice_id, "amount_cents": payment.amount_cents,
@@ -197,41 +250,47 @@ def list_payments(session: Session = Depends(get_session)):
     ]
 
 
+def visible_proposals(actor: Actor):
+    query = select(RefundProposal, Payment).join(Payment).join(Invoice).join(Customer).where(actor.customer_scope())
+    if not actor.can(EVIDENCE):
+        query = query.where(RefundProposal.status != "pending")
+    return query
+
+
+@app.get("/api/v1/proposals", response_model=list[ProposalOut])
 @app.get("/refund-proposals", response_model=list[ProposalOut])
-def list_proposals(session: Session = Depends(get_session)):
-    rows = session.execute(
-        select(RefundProposal, Payment).join(Payment).join(Invoice)
-        .where(Invoice.customer_id == DEMO_CUSTOMER_ID)
-        .order_by(RefundProposal.created_at, RefundProposal.id)
-    ).all()
+def list_proposals(actor: Actor = Depends(require(HISTORY)), session: Session = Depends(get_session)):
+    rows = session.execute(visible_proposals(actor).order_by(RefundProposal.created_at, RefundProposal.id)).all()
     return [review.proposal_view(session, proposal, payment) for proposal, payment in rows]
 
 
+@app.get("/api/v1/proposals/{proposal_id}", response_model=ProposalDetail)
 @app.get("/refund-proposals/{proposal_id}", response_model=ProposalDetail)
-def get_proposal(proposal_id: uuid.UUID, session: Session = Depends(get_session)):
+def get_proposal(proposal_id: uuid.UUID, actor: Actor = Depends(require(HISTORY)),
+                 session: Session = Depends(get_session)):
     """Current state, version, decision and receipt; clients use this after a lost response."""
-    row = session.execute(
-        select(RefundProposal, Payment).join(Payment).join(Invoice)
-        .where(RefundProposal.id == proposal_id, Invoice.customer_id == DEMO_CUSTOMER_ID)
-    ).first()
+    row = session.execute(visible_proposals(actor).where(RefundProposal.id == proposal_id)).first()
     if row is None:
         raise review.not_found("Proposal")
     return review.proposal_view(session, *row)
 
 
+@app.get("/api/v1/refunds", response_model=list[RefundOut])
 @app.get("/refunds", response_model=list[RefundOut])
-def list_refunds(session: Session = Depends(get_session)):
+def list_refunds(actor: Actor = Depends(require(HISTORY)), session: Session = Depends(get_session)):
     return session.scalars(
-        select(Refund).join(Payment).join(Invoice)
-        .where(Invoice.customer_id == DEMO_CUSTOMER_ID)
+        select(Refund).join(Payment).join(Invoice).join(Customer).where(actor.customer_scope())
         .order_by(Refund.created_at, Refund.id)
     ).all()
 
 
+@app.post("/api/v1/proposals", response_model=ProposalCreated, status_code=status.HTTP_201_CREATED,
+          responses={200: {"description": "An existing pending proposal for this payment was reused."}})
 @app.post("/refund-proposals", response_model=ProposalCreated, status_code=status.HTTP_201_CREATED,
           responses={200: {"description": "An existing pending proposal for this payment was reused."}})
-def create_proposal(body: ProposalCreate, response: Response, session: Session = Depends(get_session)):
-    locked = review.lock_scoped_payment(session, body.payment_id)
+def create_proposal(body: ProposalCreate, response: Response, actor: Actor = Depends(require(PROPOSE)),
+                    session: Session = Depends(get_session)):
+    locked = review.lock_scoped_payment(session, body.payment_id, actor)
     if locked is None:
         raise review.not_found("Payment")
     payment, invoice = locked
@@ -240,21 +299,21 @@ def create_proposal(body: ProposalCreate, response: Response, session: Session =
         raise PolicyRefusal(409, decision.reason, decision.message)
     existing = review.pending_proposal_for(session, payment.id)
     if existing is None:
-        proposal = RefundProposal(payment_id=payment.id, status="pending",
+        proposal = RefundProposal(payment_id=payment.id, status="pending", created_by=actor.actor_id,
                                   evidence_fingerprint=policy.evidence_fingerprint(session, invoice))
-        session.add(proposal)
         try:
-            session.commit()
-            return {**review.proposal_view(session, proposal, payment), "reused": False}
+            with session.begin_nested():
+                session.add(proposal)
         except IntegrityError:
             # Backstop for a writer that bypassed the invoice lock: the partial unique index won.
-            session.rollback()
-            locked = review.lock_scoped_payment(session, body.payment_id)
-            existing = review.pending_proposal_for(session, body.payment_id) if locked else None
+            existing = review.pending_proposal_for(session, body.payment_id)
             if existing is None:
                 raise
-            payment, invoice = locked
-    stale = policy.staleness(session, existing, payment, invoice)
+        else:
+            result = review.proposal_view(session, proposal, payment)
+            session.commit()
+            return {**result, "reused": False}
+    stale = review.stale_reason(session, actor, existing, payment, invoice)
     if stale is not None:
         raise PolicyRefusal(409, "existing_proposal_stale",
                             "A pending proposal for this payment can no longer be approved. A reviewer must "
@@ -264,6 +323,7 @@ def create_proposal(body: ProposalCreate, response: Response, session: Session =
     return {**review.proposal_view(session, existing, payment), "reused": True}
 
 
+@app.post("/api/v1/proposals/{proposal_id}/approve", response_model=RefundOut)
 @app.post("/refund-proposals/{proposal_id}/approve", response_model=RefundOut,
           responses={409: {"description": "Not pending, version mismatch, stale evidence or key reuse."}})
 def approve_proposal(proposal_id: uuid.UUID, body: ReviewRequest, request: Request,
@@ -276,6 +336,7 @@ def approve_proposal(proposal_id: uuid.UUID, body: ReviewRequest, request: Reque
                         headers={"Idempotent-Replayed": "true" if replayed else "false"})
 
 
+@app.post("/api/v1/proposals/{proposal_id}/reject", response_model=ProposalDetail)
 @app.post("/refund-proposals/{proposal_id}/reject", response_model=ProposalDetail)
 def reject_proposal(proposal_id: uuid.UUID, body: RejectRequest, request: Request,
                     actor: Actor = Depends(reviewer), session: Session = Depends(get_session)):
@@ -283,6 +344,7 @@ def reject_proposal(proposal_id: uuid.UUID, body: RejectRequest, request: Reques
     return review.reject(session, proposal_id, body.expected_version, body.reason, actor, request_id(request))
 
 
+@app.post("/api/v1/proposals/{proposal_id}/invalidate", response_model=ProposalDetail)
 @app.post("/refund-proposals/{proposal_id}/invalidate", response_model=ProposalDetail)
 def invalidate_proposal(proposal_id: uuid.UUID, body: ReviewRequest, request: Request,
                         actor: Actor = Depends(reviewer), session: Session = Depends(get_session)):

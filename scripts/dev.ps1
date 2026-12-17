@@ -194,7 +194,8 @@ function Invoke-Start {
         Write-Host ''
         Write-Host "API: http://127.0.0.1:$ApiPort/docs   health: http://127.0.0.1:$ApiPort/health/ready" -ForegroundColor Green
         Write-Host 'Press Ctrl+C to stop the API. PostgreSQL keeps running; use .\scripts\dev.ps1 stop.'
-        Invoke-Native $Python @('-m', 'uvicorn', 'ops_agent.main:app', '--host', '127.0.0.1', '--port', "$ApiPort") 'API server'
+        Invoke-Native $Python @('-m', 'uvicorn', 'ops_agent.main:app', '--host', '127.0.0.1', '--port', "$ApiPort",
+                               '--no-proxy-headers') 'API server'
     }
 }
 

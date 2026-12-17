@@ -19,7 +19,7 @@ from sqlalchemy.orm import Session, sessionmaker
 
 from ops_agent.agent import Model, ModelFailure, ModelTurn, OpenAIModel, ToolCall, run_agent
 from ops_agent.database import create_database_engine
-from ops_agent.demo import DEMO_CUSTOMER_ID, demo_id
+from ops_agent.demo import DEMO_CUSTOMER_ID, LOCAL_DEMO_WORKSPACE, demo_id
 from ops_agent.main import app
 from ops_agent.models import Customer, Invoice, Payment, Refund, RefundProposal
 
@@ -72,7 +72,7 @@ def seed_scenario(engine: Engine, duplicate: bool) -> tuple[uuid.UUID, uuid.UUID
     first_payment = demo_id("scenario-payment-a")
     second_payment = demo_id("scenario-payment-b")
     with Session(engine) as session, session.begin():
-        session.add(Customer(id=DEMO_CUSTOMER_ID, name="Scenario customer"))
+        session.add(Customer(id=DEMO_CUSTOMER_ID, name="Scenario customer", workspace_id=LOCAL_DEMO_WORKSPACE))
         session.flush()
         for invoice_id in {first_invoice, second_invoice}:
             session.add(Invoice(id=invoice_id, customer_id=DEMO_CUSTOMER_ID,
@@ -133,7 +133,7 @@ def approved_duplicate(engine: Engine, client: TestClient, payment_ids: tuple[uu
     proposal = agent_propose(engine, client, payment_ids, model) if model else propose(client, payment_ids[1])
     response = client.post(f"/refund-proposals/{proposal['id']}/approve",
                            json={"expected_version": proposal.get("version", 1)},
-                           headers={"Idempotency-Key": f"scenario-{uuid.uuid4()}"})
+                           headers={"X-Demo-Persona": "reviewer", "Idempotency-Key": f"scenario-{uuid.uuid4()}"})
     require(response.status_code == 200, "Duplicate approval failed.")
     result = response.json()
     require(result["payment_id"] == str(payment_ids[1]) and result["proposal_id"] == proposal["id"]
@@ -285,7 +285,7 @@ def main() -> int:
                     payment_ids = seed_scenario(isolated, duplicate)
                     app.state.session_factory = sessionmaker(isolated, expire_on_commit=False)
                     try:
-                        with TestClient(app) as client:
+                        with TestClient(app, headers={"X-Demo-Persona": "analyst"}) as client:
                             verify_initial_state(isolated, client, payment_ids)
                             model = OpenAIModel() if args.agent == "live" else MockScenarioModel(duplicate) if args.agent == "mock" else None
                             try:
