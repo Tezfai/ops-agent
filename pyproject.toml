@@ -23,3 +23,6 @@ test = ["pytest>=8,<10"]
 
 [tool.setuptools]
 packages = ["ops_agent", "benchmarks"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
