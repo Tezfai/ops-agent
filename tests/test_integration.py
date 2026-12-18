@@ -569,11 +569,20 @@ def test_reject_preserves_record_and_allows_a_fresh_qualifying_proposal(database
 def test_stale_proposal_recovery_through_invalidation(database, client):
     engine, _ = database
     stale = create_proposal(client, demo_id("duplicate-payment")).json()
+    path = f"/api/v1/proposals/{stale['id']}"
+    before = client.get(path).json()
+    assert before["review_actions"] == ["approve", "reject"] and before["stale_reason"] is None
+    assert before["current_evidence_version"] == before["evidence_version"]
+    assert client.get(path, headers=ANALYST).json()["review_actions"] == []
     still_valid = invalidate(client, stale["id"])
     assert still_valid.status_code == 409 and still_valid.json()["reason"] == "proposal_still_valid"
     with Session(engine) as session, session.begin():
         session.get(Payment, demo_id("original-payment")).captured_at = datetime(2026, 1, 1, 6, tzinfo=timezone.utc)
     assert approve(client, stale["id"]).json()["reason"] == "proposal_stale"
+    after = client.get(path).json()
+    assert (after["status"], after["version"]) == ("pending", before["version"])
+    assert after["evidence_version"] == before["evidence_version"] != after["current_evidence_version"]
+    assert after["stale_reason"] == "proposal_stale" and after["review_actions"] == ["reject", "invalidate"]
     blocked = create_proposal(client, demo_id("duplicate-payment"))
     assert blocked.status_code == 409 and blocked.json()["proposal_id"] == stale["id"]
     wrong_version = invalidate(client, stale["id"], version=7)
@@ -581,6 +590,7 @@ def test_stale_proposal_recovery_through_invalidation(database, client):
     invalidated = invalidate(client, stale["id"])
     assert invalidated.status_code == 200
     assert (invalidated.json()["status"], invalidated.json()["decision_reason"]) == ("invalidated", "proposal_stale")
+    assert client.get(path).json()["review_actions"] == []
     assert [e.action for e in review_rows(engine, stale["id"])] == ["proposal_invalidated"]
     fresh = create_proposal(client, demo_id("duplicate-payment"))
     assert fresh.status_code == 201 and fresh.json()["reused"] is False
@@ -597,7 +607,45 @@ def test_invalidation_does_not_create_a_proposal_when_evidence_no_longer_qualifi
     assert invalidated.json()["decision_reason"] == "manual_review_multiple_captures"
     retry = create_proposal(client, demo_id("duplicate-payment"))
     assert retry.status_code == 409 and retry.json()["reason"] == "manual_review_multiple_captures"
+    _, url = start_case(client, ANALYST)
+    assert worker.work_once(engine, app.state.settings)
+    run = client.get(url).json()
+    assert run["decision"] == "clarify" and run["proposal_id"] is None
     assert pending_count(engine) == 0
+
+
+def test_approved_history_uses_joined_receipts_after_payment_correction(database, client):
+    engine, _ = database
+    add_capture(engine, "second-duplicate", 8, invoice="legitimate-invoice-a")
+    receipts = {}
+    for name in ("duplicate-payment", "second-duplicate"):
+        pid = create_proposal(client, demo_id(name)).json()["id"]
+        receipts[pid] = approve(client, pid).json()
+    with Session(engine) as session, session.begin():
+        payment = session.get_one(Payment, demo_id("duplicate-payment"))
+        payment.amount_cents, payment.currency = 4900, "USD"
+    pid = next(iter(receipts))
+    for endpoint, persona in (("/refund-proposals", "reviewer"), ("/api/v1/proposals", "auditor")):
+        headers = {"X-Demo-Persona": persona}
+        detail = client.get(f"{endpoint}/{pid}", headers=headers).json()
+        assert (detail["amount_cents"], detail["currency"]) == (4900, "USD")
+        assert detail["refund"] == receipts[pid]
+        if persona == "auditor":
+            assert not {"review_actions", "stale_reason", "current_evidence_version"}.intersection(detail)
+        queries = []
+
+        def count_selects(conn, cursor, statement, parameters, context, executemany):
+            if statement.lstrip().upper().startswith("SELECT"):
+                queries.append(statement)
+
+        event.listen(engine, "before_cursor_execute", count_selects)
+        try:
+            page = client.get(endpoint, headers=headers, params={"status": "approved"}).json()
+        finally:
+            event.remove(engine, "before_cursor_execute", count_selects)
+        assert len(queries) == 1
+        assert {row["id"]: row["refund"] for row in page["items"]} == receipts
+        assert client.get(endpoint, headers=headers).json() == page["items"]
 
 
 def test_expected_version_and_request_shape_are_enforced(database, client):
@@ -1029,6 +1077,7 @@ def test_shared_workspace_separation_and_revoked_receipt(database, shared):
             assert other.post(f"{path}/{action}", json=body, headers={"Idempotency-Key": key}).status_code == 404
     with Session(engine) as session, session.begin():
         session.get_one(Membership, (ISSUER, "a", "local-demo")).role = "reviewer"
+    assert analyst.get(paths[0]).json()["review_actions"] == []
     for response in (approve(analyst, proposal["id"]), reject(analyst, proposal["id"])):
         assert response.status_code == 403 and response.json()["reason"] == "reviewer_separation"
     receipt = approve(reviewer, proposal["id"], key=key)

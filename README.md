@@ -23,6 +23,52 @@ flowchart LR
     Review -->|One simulated refund on approval| DB
 ~~~
 
+## Backend verification
+
+After local setup, run `./scripts/dev.ps1 verify` with Docker Desktop running.
+This uses the same [test selection](scripts/verify_backend.py) as the
+[GitHub Actions workflow](.github/workflows/backend.yml). The local command
+uses the installed environment and disposable schemas in ops_agent_test.
+The workflow runs on pull requests, pushes to main and manual dispatch.
+It uses Python 3.13.5, [dependency constraints](.github/backend-constraints.txt)
+and a fresh PostgreSQL 17 container on loopback. No GitHub secrets, Neon,
+model credentials or GPU are needed.
+
+The seven selected modules exercise migrations, database integration,
+authentication, simulated providers and synthetic dataset replay. Unset
+`PYTEST_ADDOPTS` before verification. The gate rejects inherited options,
+skips, deselections, missing or empty modules and incomplete execution.
+Use `dev.ps1 test -PytestArgs` with explicit safe paths for focused tests
+instead. Plain and mock-agent
+scenarios run afterward. Training and reserved benchmarks stay excluded.
+When changing dependencies, update the constraints and check a fresh Linux run.
+
+## Operator console
+
+Use Node 22.19 and npm alongside the Python and Docker setup below.
+From a fresh checkout, run these commands from the project root.
+
+```powershell
+./scripts/dev.ps1 setup
+npm.cmd --prefix web ci
+npm.cmd --prefix web run build
+./scripts/dev.ps1 start
+```
+
+In a second terminal run `./scripts/dev.ps1 worker`. On an initialized
+machine with dependencies installed, just rebuild after UI edits and restart
+the API. Open [the console](http://127.0.0.1:8000/console/). FastAPI mounts
+the build at startup. See the [operator walkthrough](docs/investigations.md).
+For development `npm.cmd --prefix web run dev` proxies API and authentication
+requests to the loopback API. Use the built same-origin app for shared mode.
+
+Run `./scripts/dev.ps1 browser` on Windows with Edge installed for TypeScript,
+Vite and Playwright. The harness uses temporary schemas, a temporary HTTP
+server and the real worker with a delayed scripted model. CI installs Chromium
+on Linux. Neither browser path needs a hosted provider. Local test screenshots
+are ignored under web/preview. The evaluation report catalog is deferred to
+Feature 8.
+
 ## Setup (Windows PowerShell)
 
 From the project directory, using Python 3.10 or later:
@@ -196,8 +242,13 @@ require human clarification; the worker does not choose one arbitrarily.
 For the review queue use `GET /api/v1/proposals?status=pending&limit=25`.
 Pass `next_cursor` back as `cursor` with the same filters. Requests without
 query parameters still return an array. The analyst/reviewer detail response
-includes the invoice, linked case IDs and stored evidence version. Use the
-separate proposal `version` for review actions. If activity pagination returns
+includes the invoice, linked case IDs, stored and current evidence versions,
+`stale_reason` and server-derived `review_actions`. Pending does not mean
+approvable. A refreshed target requires a fresh confirmation if it changes.
+Use the separate proposal `version` for review actions. For approved history
+use the nested `refund` amount and currency, not the current payment fields.
+Reviewers can open **Review → Proposal history**; auditors see terminal
+history only. If activity pagination returns
 `409 activity_changed`, reload the timeline from the first page.
 
 The local worker uses PostgreSQL 17. Upgrade an existing demo with

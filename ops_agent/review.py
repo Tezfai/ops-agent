@@ -99,23 +99,37 @@ def stale_reason(session: Session, actor: Actor, proposal: RefundProposal, payme
     return policy.staleness(session, proposal, payment, invoice)
 
 
+def review_options(session: Session, actor: Actor, proposal: RefundProposal, payment: Payment,
+                   invoice: Invoice) -> dict:
+    """Advisory detail only. Mutations independently lock and recheck their target."""
+    if proposal.status != "pending":
+        return {"review_actions": [], "stale_reason": None, "current_evidence_version": None}
+    stale = stale_reason(session, actor, proposal, payment, invoice)
+    current = policy.evidence_fingerprint(session, invoice) if stale else proposal.evidence_fingerprint
+    actions = []
+    if actor.can(REVIEW) and (actor.local or proposal.created_by != actor.actor_id):
+        if not stale:
+            actions.append("approve")
+        if stale != "proposal_initiator_unknown":
+            actions.append("reject")
+        if stale:
+            actions.append("invalidate")
+    return {"review_actions": actions, "stale_reason": stale, "current_evidence_version": current}
+
+
 def refund_receipt(refund: Refund) -> dict:
     return {"id": str(refund.id), "proposal_id": str(refund.proposal_id), "payment_id": str(refund.payment_id),
             "amount_cents": refund.amount_cents, "currency": refund.currency}
 
 
-def proposal_summary(proposal: RefundProposal, payment: Payment) -> dict:
+def proposal_view(proposal: RefundProposal, payment: Payment, refund: Refund | None = None) -> dict:
     return {
         "id": proposal.id, "payment_id": proposal.payment_id, "status": proposal.status, "created_by": proposal.created_by,
         "amount_cents": payment.amount_cents, "currency": payment.currency, "version": proposal.version,
         "decision_reason": proposal.decision_reason, "decided_by": proposal.decided_by,
         "decided_at": proposal.decided_at,
+        "refund": refund_receipt(refund) if refund else None,
     }
-
-
-def proposal_view(session: Session, proposal: RefundProposal, payment: Payment) -> dict:
-    refund = session.scalar(select(Refund).where(Refund.proposal_id == proposal.id))
-    return {**proposal_summary(proposal, payment), "refund": refund_receipt(refund) if refund else None}
 
 
 def require_pending(proposal: RefundProposal, expected_version: int) -> None:
@@ -214,7 +228,7 @@ def reject(session: Session, proposal_id: uuid.UUID, expected_version: int, reas
     if not actor.local and locked.proposal.created_by is None:
         raise PolicyRefusal(409, "proposal_initiator_unknown", "Invalidate this proposal and investigate again.")
     record_decision(session, locked, "rejected", reason, actor, "proposal_rejected", correlation_id, {})
-    result = proposal_view(session, locked.proposal, locked.payment)
+    result = proposal_view(locked.proposal, locked.payment)
     session.commit()
     return result
 
@@ -228,7 +242,7 @@ def invalidate(session: Session, proposal_id: uuid.UUID, expected_version: int, 
         raise PolicyRefusal(409, "proposal_still_valid",
                             "Proposal still matches current evidence; approve or reject it instead.")
     record_decision(session, locked, "invalidated", stale, actor, "proposal_invalidated", correlation_id, {})
-    result = proposal_view(session, locked.proposal, locked.payment)
+    result = proposal_view(locked.proposal, locked.payment)
     session.commit()
     return result
 
@@ -261,11 +275,11 @@ def propose(session: Session, payment_id: uuid.UUID, actor: Actor, correlation_i
                                    actor_id=actor.actor_id, action="proposal_created", target_type="refund_proposal",
                                    target_id=proposal.id, outcome="committed", correlation_id=correlation_id,
                                    details={"policy": policy.POLICY_VERSION}))
-            return {**proposal_view(session, proposal, payment), "reused": False}
+            return {**proposal_view(proposal, payment), "reused": False}
     stale = stale_reason(session, actor, existing, payment, invoice)
     if stale is not None:
         raise PolicyRefusal(409, "existing_proposal_stale",
                             "A pending proposal for this payment can no longer be approved. A reviewer must "
                             "invalidate it before a new proposal can be created.",
                             proposal_id=str(existing.id), stale_reason=stale)
-    return {**proposal_view(session, existing, payment), "reused": True}
+    return {**proposal_view(existing, payment), "reused": True}

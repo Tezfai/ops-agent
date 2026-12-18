@@ -8,6 +8,8 @@
               wait for readiness, migrate and seed the demo database.
   start       Start PostgreSQL if stopped, check the schema, run the API on 127.0.0.1:8000
               in the foreground (Ctrl+C stops the API). Does not reseed.
+  browser     Build and test the console against isolated schemas with Edge.
+  verify      Run the backend CI test selection and both local scenario modes.
   test        Run the test suite against the separate local test database.
   stop        Stop PostgreSQL. Data is preserved in the ops-agent-pgdata volume.
   status      Show the container state.
@@ -27,7 +29,7 @@
 [CmdletBinding()]
 param(
     [Parameter(Position = 0)]
-    [ValidateSet('help', 'doctor', 'setup', 'start', 'worker', 'migrate', 'test', 'stop', 'status', 'reset-demo')]
+    [ValidateSet('help', 'doctor', 'setup', 'start', 'worker', 'migrate', 'browser', 'verify', 'test', 'stop', 'status', 'reset-demo')]
     [string]$Command = 'help',
     [string[]]$PytestArgs = @(),
     [int]$ApiPort = 8000
@@ -264,6 +266,21 @@ switch ($Command) {
         Invoke-WithLocalDatabase 'ops_agent' {
             Invoke-Native $Python @((Join-Path $Root 'scripts\migrate.py')) 'Migration'
         }
+    }
+    'browser' {
+        Assert-Python
+        Invoke-Native 'npm.cmd' @('--prefix', 'web', 'run', 'build') 'Console build'
+        Start-Database
+        Invoke-WithLocalDatabase 'ops_agent_test' {
+            Invoke-Native $Python @('-m', 'scripts.browser_checks') 'Browser verification'
+        } @{ OPS_AGENT_TEST_USE_DEV_DATABASE = '1' }
+    }
+    'verify' {
+        Assert-Python
+        Start-Database
+        Invoke-WithLocalDatabase 'ops_agent_test' {
+            Invoke-Native $Python @('-m', 'scripts.verify_backend') 'Backend verification'
+        } @{ OPS_AGENT_TEST_USE_DEV_DATABASE = '1' }
     }
     'test'       { Invoke-Test }
     'stop'       { Invoke-Stop }

@@ -2,7 +2,7 @@
 **Engineering handoff • 13 December 2026 • Tezfai/ops-agent • version 1**
 
 > Local project plan. Read AGENTS.md and the [resume checkpoint](docs/implementation-status.md)
-> first. Feature 5 (guide milestone 4) passed local mock verification. Stop for review before each next feature.
+> first. Feature 6 (guide M5) is ready for local owner review. Stop for review before each next feature.
 > The owner handles all Git writes. Historical measurements below are separate from current verification.
 
 ## 1. Working agreement
@@ -89,7 +89,7 @@ Do not create parallel implementations to match this tree. Keep the original gat
 | Local inference | Existing Ollama adapter, explicitly selected | Start local Ollama with the installed model. Check the configured model ID and digest. No hosted key. |
 | Hosted inference | Existing OpenAI adapter, disabled by default | Owner supplies a project key and enables usage explicitly. Treat calls as billable. Synthetic data only. |
 | Reviewer identity | Local seeded actors in local-only demo | For shared use configure an OIDC provider, e.g. self-hosted Keycloak. No paid identity SaaS required. |
-| CI | Local commands first; prepare GitHub Actions | Owner checks repository permissions and included minutes before enabling paid usage. No provider keys in CI. |
+| CI | Backend GitHub Actions and local verify command before Feature 6. Add Playwright with the console | Owner checks repository permissions and included minutes before enabling paid usage. No provider keys in CI. |
 | Monitoring | Structured logs and local metrics | Optional local OpenTelemetry collector. Do not require an external dashboard. |
 
 Configuration contract: preserve existing variable names wherever possible. These are proposed defaults, not claims about the current code. Provide a single typed settings loader and an updated .env.example. Do not edit the owner's .env. Avoid loading settings at import time in unrelated training utilities.
@@ -237,6 +237,28 @@ sixteen per workspace. Tune both from measured workloads before shared use.
 
 ## 9. Operator console
 
+**Feature 6 acceptance, 2026-12-18.** See [console setup](README.md#operator-console). Maintain
+Playwright tests against the real API, scripted worker and isolated PostgreSQL.
+Use independent analyst and reviewer browser contexts. Open a case, launch
+an investigation, refresh while active and reconnect to the same run.
+Confirm no refund exists before review. Approve as the reviewer, reload and
+replay the receipt, then assert one simulated ledger entry through the API.
+Cover unauthorized analyst approval and equal charges on separate invoices.
+Run the browser checks, frontend type checks and build on pull requests.
+Keep screenshots and failure traces free of credentials and session tokens.
+
+**Feature 6a (approval correctness and verification gate).** A confirmation
+belongs to one selected proposal, payment, amount, currency, version and
+evidence snapshot. Never transfer it to a refreshed target. Read the server's
+per-actor actions and stale reason, and retain locked eligibility checks on
+approval. Show the immutable receipt, not current payment money, in approved
+history. Test replacement, rival decisions, stale evidence and corrections
+against local PostgreSQL. Backend verification must run every allowlisted
+module without inherited pytest options, deselection or skips.
+Feature 6 stays partial pending 6b (session handling, keyboard focus, browser
+coverage, evidence clarity and queue context). See the
+[resume checkpoint](docs/implementation-status.md) before provider work.
+
 Design for an analyst working through a queue, not a visitor reading a marketing page. Open directly to cases. Put the environment and “Synthetic data · simulated refunds” in a persistent header. Show the active actor and model source. Use restrained neutrals, one accent, readable type, tabular numbers and distinct text labels for status. Never rely on color alone. Avoid decorative dashboards, invented trends, oversized hero text and fake activity.
 
 ### Queue
@@ -328,6 +350,11 @@ Use explicit safe test paths and check collection hooks. Keep training, hosted, 
 
 ## 13. Operations, CI and recovery
 
+The backend portion of M8 moved ahead of Feature 6. See
+[backend verification](README.md#backend-verification). Confirm the first
+hosted run after owner publication. Feature 6 adds the TypeScript build and isolated Chromium checks.
+Backend lint expansion, packaging and recovery drills remain on the roadmap.
+
 Provide a reproducible local start path. Prefer scripts/dev.ps1 with explicit doctor, setup, start, test and stop operations, plus documented equivalent commands for Linux. Resolve paths relative to the project, do not depend on a globally activated Python, check exit codes and clean up only processes created by the script. Never replace .env. Setup should explain prerequisites, create isolated dependencies, start local PostgreSQL, wait for readiness, migrate, seed and print the local URL. Start should not reseed every time. Stop must preserve data. Keep destructive demo reset separate, guarded and limited to the named local demo instance.
 
 Prepare CI with a disposable PostgreSQL service, mock provider, pinned dependencies, least-privilege repository permissions and explicitly selected tests. Run backend lint and tests, migration smoke, frontend typecheck, build and browser happy path. Use a separate opt-in job for training utilities that does not download weights. No Neon URL, paid model key, GPU or held-out fixture collection in routine CI. Check that the workflow runs the same commands documented for contributors. Do not bypass failing gates or disable Pylance diagnostics to make a screenshot clean.
@@ -346,7 +373,8 @@ investigation flow includes the Feature 5 review corrections through migration
 and [feature log](docs/implementation-status.md#8-feature-log) for the implemented
 subset and remaining gaps. Project feature numbering diverges from guide
 milestones after the review and identity work. Feature 6 (M5, operator UI)
-is next, pending explicit owner approval. Treat future sections as plans.
+is implemented for local review. Feature 7 requires separate owner approval.
+The Evaluations tab is an unavailable state until the Feature 8 report catalog.
 
 
 Complete one working path before broadening scope. At every checkpoint run the smallest meaningful verification, record results and continue. A blocked optional integration should not delay local work.

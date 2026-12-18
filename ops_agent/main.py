@@ -8,7 +8,8 @@ from typing import Literal
 
 from fastapi import Depends, FastAPI, Form, Header, HTTPException, Query, Request, Response, status
 from fastapi.exceptions import RequestValidationError
-from fastapi.responses import JSONResponse
+from fastapi.responses import JSONResponse, RedirectResponse
+from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import exists, select, text
 from sqlalchemy.exc import SQLAlchemyError
@@ -78,6 +79,9 @@ class ProposalDetail(ProposalOut):
 class ProposalReview(ProposalDetail):
     invoice_id: uuid.UUID | None = None
     evidence_version: str | None = None
+    current_evidence_version: str | None = None
+    stale_reason: str | None = None
+    review_actions: list[Literal["approve", "reject", "invalidate"]] = Field(default_factory=list)
     case_ids: list[uuid.UUID] | None = None
 
 
@@ -257,13 +261,15 @@ def list_payments(actor: Actor = Depends(require(EVIDENCE)), session: Session = 
 
 
 def visible_proposals(actor: Actor):
-    query = select(RefundProposal, Payment).join(Payment).join(Invoice).join(Customer).where(actor.customer_scope())
+    query = (select(RefundProposal, Payment, Refund).select_from(RefundProposal)
+             .join(Payment, Payment.id == RefundProposal.payment_id).join(Invoice).join(Customer)
+             .outerjoin(Refund, Refund.proposal_id == RefundProposal.id).where(actor.customer_scope()))
     if not actor.can(EVIDENCE):
         query = query.where(RefundProposal.status != "pending")
     return query
 
 
-ProposalList = list[ProposalOut] | investigations.Page[ProposalOut]
+ProposalList = list[ProposalDetail] | investigations.Page[ProposalDetail]
 
 
 @app.get("/api/v1/proposals", response_model=ProposalList)
@@ -274,7 +280,7 @@ def list_proposals(proposal_status: Literal["pending", "approved", "rejected", "
                    session: Session = Depends(get_session)):
     query = visible_proposals(actor).order_by(RefundProposal.created_at, RefundProposal.id)
     if proposal_status is None and cursor is None and limit is None:
-        return [review.proposal_summary(p, payment) for p, payment in session.execute(query)]
+        return [review.proposal_view(*row) for row in session.execute(query)]
     if proposal_status:
         query = query.where(RefundProposal.status == proposal_status)
     if cursor is not None:
@@ -286,7 +292,7 @@ def list_proposals(proposal_status: Literal["pending", "approved", "rejected", "
     if len(rows) > size:
         last = rows[size - 1][0]
         token = f"{last.created_at.isoformat()}|{last.id}"
-    return {"items": [review.proposal_summary(p, payment) for p, payment in rows[:size]], "next_cursor": token}
+    return {"items": [review.proposal_view(*row) for row in rows[:size]], "next_cursor": token}
 
 
 @app.get("/api/v1/proposals/{proposal_id}", response_model=ProposalReview, response_model_exclude_unset=True)
@@ -294,12 +300,13 @@ def list_proposals(proposal_status: Literal["pending", "approved", "rejected", "
 def get_proposal(proposal_id: uuid.UUID, actor: Actor = Depends(require(HISTORY)),
                  session: Session = Depends(get_session)):
     """Current state, version, decision and receipt; clients use this after a lost response."""
-    row = session.execute(visible_proposals(actor).where(RefundProposal.id == proposal_id)).first()
+    row = session.execute(visible_proposals(actor).add_columns(Invoice).where(RefundProposal.id == proposal_id)).first()
     if row is None:
         raise review.not_found("Proposal")
-    proposal, payment = row
-    result = review.proposal_view(session, proposal, payment)
+    proposal, payment, refund, invoice = row
+    result = review.proposal_view(proposal, payment, refund)
     if actor.can(EVIDENCE):
+        result.update(review.review_options(session, actor, proposal, payment, invoice))
         result.update(invoice_id=payment.invoice_id, evidence_version=proposal.evidence_fingerprint,
                       case_ids=investigations.proposal_cases(session, actor, proposal_id))
     return result
@@ -395,3 +402,18 @@ def queue_run(case_id: uuid.UUID, request: Request, body: investigations.RunCrea
 @app.get("/api/v1/runs/{run_id}", response_model=investigations.RunStatus)
 def run_status(run_id: uuid.UUID, actor: Actor = Depends(require(EVIDENCE)), session: Session = Depends(get_session)):
     return investigations.status(session, actor, run_id)
+
+
+@app.get("/api/v1/console-config")
+def console_config(request: Request):
+    settings = request.app.state.settings
+    return {"demo": settings.auth_mode == "local_demo" and settings.app_env in ("local", "test")}
+
+
+console_dir = Path(__file__).resolve().parents[1] / "web" / "dist"
+if (console_dir / "index.html").is_file():
+    @app.get("/", include_in_schema=False)
+    def console_home():
+        return RedirectResponse("/console/")
+
+    app.mount("/console", StaticFiles(directory=console_dir, html=True), name="console")

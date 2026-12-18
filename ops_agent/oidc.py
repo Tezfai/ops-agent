@@ -83,6 +83,7 @@ def login(request: Request, workspace: str) -> RedirectResponse:
         code_challenge=create_s256_code_challenge(verifier), code_challenge_method="S256",
     )
     flow = flow_serializer(settings).dumps({
+        "console": request.query_params.get("return") == "console",
         "state": state, "nonce": nonce, "verifier": verifier, "workspace": workspace,
         "issuer": settings.oidc_issuer, "client": settings.oidc_client_id,
         "previous": session_digest(settings, request.cookies.get(SESSION_COOKIE, "")),
@@ -155,7 +156,7 @@ def callback(request: Request, session: Session, state: str, code: str) -> Redir
         workspace_id=flow["workspace"], expires_at=datetime.fromtimestamp(now + lifetime, timezone.utc),
     ))
     session.commit()
-    response = RedirectResponse("/api/v1/me", status_code=303)
+    response = RedirectResponse("/console/" if flow.get("console") else "/api/v1/me", status_code=303)
     response.delete_cookie(FLOW_COOKIE, secure=True, httponly=True, samesite="none")
     response.set_cookie(SESSION_COOKIE, handle, max_age=lifetime, secure=True, httponly=True, samesite="lax")
     return response

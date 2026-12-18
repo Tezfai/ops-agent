@@ -15,12 +15,38 @@ Status labels: **verified** (tested in this checkout), **partial**, **missing**,
 - One feature at a time; stop after each feature for an explicit "continue".
 - `.env` is never read, printed or edited by the agent.
 
-## Resume checkpoint (2026-12-17, after Feature 5)
+## Resume checkpoint (2026-12-18, Feature 6a verified locally; Feature 6 partial)
+
+**Stop for owner review. Do not start 6b or 7 without explicit approval.**
+Feature 6a addresses H1, H2, H3 and M1 only. Feature 6 and the earlier CI
+work share the checkout on main, base 7d5d57c. Inspect untracked files too.
+See [console setup](../README.md#operator-console), [API and walkthrough](investigations.md)
+and the latest verification entry below. No database migration beyond 0006.
+The owner controls Git. Verify hosted Actions after publication. Live shared
+identity, large queues and the Feature 8 evaluation catalog remain open.
+
+Next safe action after an explicit "continue": Feature 6b, starting with M2
+(sign-out failures and refreshed identity). Also open: M3 dialog focus return,
+M4 deterministic active reload, true overlapping reviewer requests and
+remaining browser assertions, M5 invoice/method comparison and L1 queue
+filter/back navigation. L2 nullable contracts and model attribution must be
+addressed before provider integration. Defer L3 queue/polling optimization
+until measurements justify it. Feature 7 remains on hold.
+
+### Historical backend CI checkpoint
+
+Owner requested backend GitHub Actions first and Playwright planning only.
+Starting checkout was clean on main at 7d5d57c. The workflow and supporting
+changes are local and unstaged. See the latest verification entry below.
+After owner publication, confirm the first Linux Actions run. Stop for
+review before starting Feature 6. Playwright is planned in guide section 9.
+No browser dependencies installed or UI changes made.
+
+### Feature 5 baseline (2026-12-17)
 
 **Stop for owner review.** Features 0 through 5 are locally verified within
 their recorded limits. Feature 6 (operator UI, guide M5) is not authorized.
-Working base for this handoff was main at 42e7779. Changes were left unstaged,
-including new files. Recheck Git status and review untracked files too.
+Feature 5 work originally began at 42e7779 and is included in 7d5d57c.
 
 - [Full plan](../OPS_AGENT_BUILD_GUIDE.md) and [current API contract](investigations.md).
   Use section 7 below for feature numbering and section 8 for evidence.
@@ -302,11 +328,11 @@ together. Neither agent has an approval tool (`agent.py` TOOLS;
 | §8 Provider-neutral contract | partial | `Model` protocol (`agent.py:70`) with OpenAI and local adapters. Bounds 4 model calls / 4 tools per call (`agent.py:15-16`); scripted worker uses stricter two-turn, two-tool limits and 180 s deadline. |
 | §8 Loopback-only local endpoint | verified | `local_model.py:37-43`; `tests/test_local_model.py` passed. |
 | §8 Hosted calls explicitly enabled | missing | Hosted adapter runs whenever a key is configured; no `ALLOW_HOSTED_CALLS`. |
-| §9 Operator console (web/) | missing | No frontend. |
+| §9 Operator console (web/) | partial | Core paths and 6a verified locally. 6b review findings open; catalog deferred. |
 | §10 Identity / roles / OIDC | verified locally | Loopback personas and shared auth code + PKCE tested with fake provider transport. Live provider, TLS and browser not verified. |
 | §11 QLoRA diagnostic command | missing | `training/pilot.py`, `training/qlora.py` exist; no read-only diagnostic. |
 | §12 Test matrix | partial | See Baseline. |
-| §13 dev.ps1, CI, container, recovery drills | partial | Local scripts verified; CI, packaging and remaining drills deferred. |
+| §13 dev.ps1, CI, container, recovery drills | partial | Local scripts verified; Backend workflow added locally. Hosted verification, packaging and remaining drills pending. |
 | §15 docs/architecture, operations, owner-setup, evaluation | partial | README architecture, docs/investigations.md and this log. Final handoff deferred. |
 
 ## 3. Held-out boundary and safe test selection
@@ -397,10 +423,10 @@ SHA-256 computed during the audit (nothing regenerated):
 | 3b | Reject, invalidate, expected_version, approval Idempotency-Key, append-only audit, fail-closed legacy proposals, migration 0003 (M2, rest) | **verified** |
 | 4 | Identity and authorization: roles/capabilities, workspaces, local personas, shared mode fail-closed, legacy routes secured (M3) | **verified locally** — 132 tests passed; live IdP unverified |
 | 5 | Cases, durable runs, worker with leases, two-tool gateway, mock provider and recovery (M4) | **verified locally** (mock only, 43 investigation tests after follow-up; owner review pending) |
-| 6 | Operator UI in `web/` (M5) | not started |
+| 6 | Operator UI in `web/` (M5), Playwright, frontend checks | partial: 6a verified locally; 6b and hosted CI pending |
 | 7 | Provider integration hardening (M6) | not started |
 | 8 | Evaluation catalog and read-only QLoRA diagnostic (M7) | not started |
-| 9 | CI, container, recovery drills (M8) | not started |
+| 9 | CI, container, recovery drills (M8) | Backend CI brought forward. Remaining work deferred. |
 | 10 | Handoff docs (M9) | not started |
 
 ## 8. Feature log
@@ -1026,3 +1052,111 @@ has not been measured. Historical snapshots are not backfilled.
 
 **Next safe action:** owner review of these changes and the
 [updated API](investigations.md); wait for explicit Feature 6 approval.
+
+### 2026-12-18 — Codex, backend CI before Feature 6
+
+- Added `.github/workflows/backend.yml` and `.github/backend-constraints.txt`
+  for pull requests, main pushes and manual dispatch. Read-only checkout,
+  SHA-pinned actions, local-environment package constraints, Python 3.13.5
+  and pinned PostgreSQL 17. The runner generates temporary database credentials.
+- Added `scripts/verify_backend.py` and `scripts/dev.ps1 verify` to share
+  the seven-file selection, skip guard and plain and scripted scenario runs.
+  Initial script invocation failed to import the scripts package in two tests.
+  Switched both entry points to module mode. Fixed two shell lint warnings.
+- Updated AGENTS.md, README.md, OPS_AGENT_BUILD_GUIDE.md,
+  docs/implementation-status.md and docs/investigations.md. Playwright
+  belongs in Feature 6 with isolated roles, reload and exactly-once checks.
+- Final local `./scripts/dev.ps1 verify` passed 176 tests in 146.12 seconds,
+  zero failures or skips, one existing Starlette HTTPX deprecation warning.
+  Plain and mock scenarios each passed 3/3. Six manual negative guard checks,
+  pip check, actionlint 1.7.9 with ShellCheck and git diff --check passed.
+- Hosted Linux installation and execution remain unverified. Check the first
+  GitHub run after owner publication. No remote database, paid inference,
+  held-out collection, UI implementation or Git writes. Stop for owner review.
+
+### 2026-12-18 — Codex, Feature 6 operator console
+
+- Added web/ React + TypeScript sources, CSS, npm manifest and lockfile,
+  Vite config, HTML and Playwright tests. Case filters and navigation use
+  URL fragments. The browser reconnects to a saved run, polls with backoff
+  and pauses on hidden tabs. Review uses the live proposal version and a
+  per-actor approval key. Errors reload the record before another decision.
+- ops_agent/main.py serves the built UI at /console/ and reports demo mode.
+  ops_agent/oidc.py supports a fixed console return path. No arbitrary redirects.
+  ops_agent/investigations.py exposes customer alias and latest run state.
+  No change to eligibility, approval or database schema.
+- scripts/browser_checks.py, scripts/dev.ps1 browser and web/console.spec.js
+  exercise temporary PostgreSQL schemas with Uvicorn and a delayed scripted
+  worker. Updated .github/workflows/backend.yml for Node, build and Chromium.
+  .gitignore excludes generated outputs. Updated AGENTS.md, README.md,
+  OPS_AGENT_BUILD_GUIDE.md, docs/investigations.md and the resume checkpoint.
+- Baseline 97 integration tests passed. Corrected a TypeScript empty response,
+  font import and Edge discovery during setup. Final ./scripts/dev.ps1 verify
+  passed 176 tests with no skips and both scenario modes 3/3. Final
+  ./scripts/dev.ps1 browser passed type checking, build and 3/3 Edge flows
+  covering approval replay and competing reviewers, separate invoices and
+  rejection. Checked reload, role restrictions, 390/1440 overflow, search,
+  temporary API failure and simulated session loss. Actionlint passed.
+  Existing Starlette HTTPX deprecation and Vite ignored Lucide client
+  directives remain warnings. Local API returned ready and /console/ HTTP 200.
+- Limits include client-side aggregation across queue pages, partial keyboard
+  testing, no live OIDC or hosted CI verification. Evaluation catalog deferred
+  to Feature 8. Review this feature and prior unstaged CI files before any
+  Feature 7 work. Owner handles staging, commits and pushes.
+
+### 2026-12-18 - VS Code Copilot, Feature 6a
+
+- H1: `web/main.tsx` captures confirmation data on selection. A changed
+  proposal, payment, amount, currency, version, evidence, state or action set
+  discards the open dialog. POST and approval key use the captured target.
+- H2: `ops_agent/main.py`, `ops_agent/review.py`, `web/api.ts` and
+  `web/main.tsx` expose and show immutable receipt money in detail and history.
+  Both route families use a scoped outer join; a two-refund integration
+  regression verifies one SELECT per history page. Current payment is separate.
+- H3: detail adds `current_evidence_version`, `stale_reason` and `review_actions`
+  for evidence readers. Stale pending is distinct from approvable. No change
+  to mutation bodies, transactional authorization, version checks, policy or
+  replay. Reinvestigation after invalidation can create a new qualifying
+  proposal; three captures instead require clarification and no proposal.
+- M1: `scripts/verify_backend.py` rejects nonblank `PYTEST_ADDOPTS` before
+  pytest starts. It checks deselection, collection/runtime skips, passing
+  calls per required module and completion of all collected items. The seven
+  explicit paths and reserved import guard are unchanged. No fixed test count.
+- Regressions: `tests/test_integration.py`, `tests/test_settings.py`,
+  `scripts/browser_checks.py` and `web/console.spec.js`. A temporary file
+  signals a fixture correction to Python; no browser DB credentials or new
+  HTTP test endpoint. The tests check request URL/body and persisted receipts,
+  rival approval with and without refresh, CAD 29 -> CAD 49 replacement,
+  a corrected USD 49 payment with the original CAD 29 refund, and a changed
+  sibling capture with the same proposal version (409, reload, direct view,
+  invalidation and retry).
+
+Reproduce from the repository root with Docker Desktop running, the existing
+application environment, installed console dependencies and Edge. Use a clean
+PowerShell session. `CI=true` preserves the existing preview screenshots.
+
+```powershell
+$env:PYTHONDONTWRITEBYTECODE = '1'
+.\scripts\dev.ps1 verify
+.\.venv\Scripts\python.exe -B -m pytest --collect-only -q -p no:cacheprovider tests\test_integration.py
+$env:CI = 'true'
+.\scripts\dev.ps1 browser
+```
+
+Expected negative control, in a separate PowerShell process (exit 1, before
+collection or scenarios; no filtered green run):
+
+```powershell
+$env:PYTEST_ADDOPTS = '-k test_migration_and_repeatable_seed'
+.\scripts\dev.ps1 verify
+```
+
+Results: 184 passed, 0 failed, 0 skipped in 128.53 s, including 98 PostgreSQL
+tests. Plain and mock scenarios each 3/3. TypeScript, Vite and 5/5 Edge
+workflows passed (0 failed/skipped). Filtered gate exited 1 as required.
+Both OpenAPI families checked. Pyright reported zero diagnostics in the four
+changed application/harness modules; 12 existing diagnostics remain in the two
+test files outside new lines (9 integration, 3 settings). Starlette HTTPX
+deprecation and Vite ignored Lucide directives remain warnings. Hosted Linux,
+clean installation, live OIDC/TLS, full accessibility and production load
+were not verified. No reserved evaluation, training, remote DB or paid calls.

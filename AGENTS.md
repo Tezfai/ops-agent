@@ -18,6 +18,15 @@
   for training, prompt tuning, or model selection during development.
 - Do not add a UI or fine-tuning until those milestones are requested.
 
+## Verification
+
+- Run `./scripts/dev.ps1 verify` with local Docker for backend CI parity.
+  Keep the explicit safe test selection in scripts/verify_backend.py.
+  Never point it at a shared database or use paid inference in CI.
+- For console changes run `npm.cmd --prefix web ci` on a fresh checkout,
+  then `./scripts/dev.ps1 browser` for type checks, build and Playwright.
+  Preserve separate analyst and reviewer sessions and verify one refund after reload.
+
 ## Handoff and local review workflow
 
 - Read the resume checkpoint in docs/implementation-status.md and the plan

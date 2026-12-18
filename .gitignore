@@ -21,3 +21,7 @@ dist/
 *.p12
 *.pfx
 /CODEX-JOURNAL.md
+/web/node_modules/
+/web/test-results/
+/web/playwright-report/
+/web/preview/

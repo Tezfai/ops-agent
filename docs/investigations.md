@@ -2,6 +2,36 @@
 
 [Project plan](../OPS_AGENT_BUILD_GUIDE.md) · [Checkpoint](implementation-status.md) · [Setup](../README.md)
 
+## Verification boundary
+
+Run `./scripts/dev.ps1 verify` from the project root for the same backend
+checks as GitHub Actions, including crash recovery in an isolated schema.
+Run `./scripts/dev.ps1 browser` for the separate isolated Playwright checks.
+They reload an active run, check its ID, exercise two reviewer contexts,
+replay a receipt, verify one refund, and cover rejection and separate invoices.
+The five scenarios also exercise a replacement while confirming, a rival
+decision, stale evidence at an unchanged version and post-approval corrections.
+Only the Python harness changes synthetic evidence in its disposable schema.
+
+## Operator walkthrough
+
+Follow the [console setup](../README.md#operator-console). In the local
+analyst persona choose New case, describe two synthetic CAD 29 charges,
+create the case and choose Investigate. Reload to reconnect. Compare invoice
+references and capture times. Click a short reference to expand it.
+A fresh demo has an eligible duplicate. Previously refunded evidence may
+lead to a different decision. The queue counts the latest run per case.
+Search and state filters live in the URL fragment. Refresh to see new work.
+
+Switch the local demo selector to Reviewer and choose Review. Open the
+pending proposal and inspect its linked case, amount, actor and evidence
+version. Approve only in this synthetic workflow, or choose a rejection
+reason. Invalidate is reserved for stale proposals. After a connection
+failure, check the refreshed proposal before retrying. Activity opens
+case timelines for analysts and reviewers. Auditors see terminal proposal
+history. Shared mode uses the OIDC workspace login and never shows a role
+switcher. Shared browser authentication is still unverified.
+
 ## Try a case on Windows
 
 Use synthetic data only. Start Docker Desktop. For a clean checkout run
@@ -32,7 +62,7 @@ CAD 29.00. Existing pending proposals can be reused. A prior approval
 changes the evidence. No refund occurs in this walkthrough. Use the separate
 [human review instructions](../README.md#simulated-refund-workflow) to review.
 
-## Contract for the next feature
+## Console API contract
 
 All paths below use `/api/v1`. Shared mode also requires the existing
 same-origin session and CSRF checks. Customer IDs are scoped on the server.
@@ -41,13 +71,13 @@ Cross-workspace guesses return 404.
 | Route | Who | Result |
 | --- | --- | --- |
 | POST /cases | Analyst | 201 with ID. Send customer_id and a synthetic request of 1–500 characters. |
-| GET /cases | Analyst, reviewer | Newest update first. Optional state, customer_id, since inclusive, until exclusive, limit and cursor. Use UTC dates with offsets. |
+| GET /cases | Analyst, reviewer | Newest update first. Includes customer_alias and latest_run_state. Optional state, customer_id, since inclusive, until exclusive, limit and cursor. Use UTC dates with offsets. |
 | GET /cases/{id} | Analyst, reviewer | Current display state, latest_run_id, latest listed evidence, proposal_id or blocking_proposal_id, proposal_status, stale_reason, decision_reason and can_investigate. |
 | POST /cases/{id}/runs | Analyst | 202 with id, state and status_url. Send {} or {"provider":"mock"}. Concurrent submissions share the active attempt. Pending review returns 409. |
 | GET /runs/{id} | Analyst, reviewer | State, attempt, actor, model label, timestamps, tool results, decision, decision_reason, error_code, proposal_id, blocking_proposal_id and stale_reason. |
 | GET /cases/{id}/events | Analyst, reviewer, auditor | Chronological audit records. Analysts and reviewers see the full timeline. Auditors see only committed approval, rejection and invalidation events on terminal proposals. A reused proposal can have earlier history. |
-| GET /proposals | Analyst, reviewer, auditor | No parameters: original array. Supply `status`, `limit` or `cursor` for a page, oldest first. Status is pending, approved, rejected or invalidated. Auditors see terminal proposals only. |
-| GET /proposals/{id} | Analyst, reviewer, auditor | Proposal and receipt. Only analysts and reviewers receive `invoice_id`, `case_ids` and `evidence_version`. |
+| GET /proposals | Analyst, reviewer, auditor | No parameters: array. Supply `status`, `limit` or `cursor` for a page, oldest first. Status is pending, approved, rejected or invalidated. Rows include `refund` or null. Auditors see terminal proposals only. |
+| GET /proposals/{id} | Analyst, reviewer, auditor | Proposal and receipt. Only analysts and reviewers receive `invoice_id`, `case_ids`, `evidence_version`, `current_evidence_version`, `stale_reason` and `review_actions`. |
 
 Case, activity and paged proposal responses contain items and next_cursor. Default page
 size is 25, maximum 100. Pass next_cursor unchanged with the same filters.
@@ -64,8 +94,20 @@ The same proposal contract applies to `/refund-proposals`. Start with
 `GET /api/v1/proposals?status=pending&limit=25`. A proposal can be reused
 across cases or created directly without a case. `evidence_version` is the
 opaque stored fingerprint, null for legacy rows. It is not proof of current
-eligibility. The detail amount and currency come from the current payment.
-Use `version`, not `evidence_version`, for the review body's `expected_version`.
+eligibility. `current_evidence_version` describes the current pending evidence
+(null for terminal proposals). `review_actions` is caller-specific: valid
+pending proposals normally allow an independent reviewer to approve or reject;
+stale ones allow invalidation instead of approval. An unknown shared initiator
+allows only invalidation. Analysts, self-reviewers and terminal details have
+no actions. These fields are advisory, not a substitute for locked checks.
+
+Bind confirmation to the selected ID, version, evidence versions, payment,
+amount and currency. Discard it if the target, status or permissions change.
+Use the captured `version` for the review body's `expected_version`. Reload
+detail after a conflict; do not infer approval availability from `pending`.
+Top-level `amount_cents` and `currency` describe the current payment. Only
+`refund.amount_cents` and `refund.currency` describe the committed refund,
+even after a payment correction. Lists join the receipt in the scoped query.
 
 The API counts queued and running attempts under a PostgreSQL transaction
 lock for the workspace. RUN_ACTOR_LIMIT defaults to 4 per analyst within

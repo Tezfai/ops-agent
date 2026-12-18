@@ -182,6 +182,40 @@ def test_reserved_benchmark_imports_are_blocked():
     assert not any(name == "benchmarks" or name.startswith("benchmarks.") for name in sys.modules)
 
 
+@pytest.mark.parametrize("mode", [
+    "complete", "inherited", "deselected", "missing", "empty", "collection_skip", "runtime_skip",
+])
+def test_backend_verification_requires_complete_suite(tmp_path, monkeypatch, mode):
+    from scripts import verify_backend
+
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.delenv("PYTEST_ADDOPTS", raising=False)
+    first_file, second_file = f"test_first_{mode}.py", f"test_second_{mode}.py"
+    monkeypatch.setattr(verify_backend, "TESTS", (first_file, second_file))
+    (tmp_path / first_file).write_text("def test_first(): pass\n")
+    if mode == "missing":
+        assert verify_backend.run_required_tests() == pytest.ExitCode.USAGE_ERROR
+        return
+    second = "def test_second(): pass\n"
+    if mode == "inherited":
+        monkeypatch.setenv("PYTEST_ADDOPTS", "-k first")
+    elif mode == "deselected":
+        (tmp_path / "pytest.ini").write_text("[pytest]\naddopts = -k 'not excluded'\n")
+        second += "def test_excluded(): pass\n"
+    elif mode == "empty":
+        second = ""
+    elif mode == "collection_skip":
+        second = "import pytest\npytest.skip('collection', allow_module_level=True)\n"
+    elif mode == "runtime_skip":
+        second += "import pytest\ndef test_skipped(): pytest.skip('runtime')\n"
+    (tmp_path / second_file).write_text(second)
+    if mode == "complete":
+        assert verify_backend.run_required_tests() == 0
+    else:
+        with pytest.raises(SystemExit, match="PYTEST_ADDOPTS|skipped or deselected|No passing tests"):
+            verify_backend.run_required_tests()
+
+
 def test_run_limits_require_positive_integers():
     assert settings().run_actor_limit == 4 and settings().run_workspace_limit == 16
     assert settings(RUN_ACTOR_LIMIT="2").run_actor_limit == 2

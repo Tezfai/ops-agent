@@ -48,6 +48,8 @@ class InvestigationResult(BaseModel):
 
 
 class CaseSummary(InvestigationResult):
+    customer_alias: str
+    latest_run_state: str | None
     id: uuid.UUID
     customer_id: uuid.UUID
     request: str
@@ -227,7 +229,7 @@ def queue(session: Session, actor: Actor, *, case_id=None, state=None, customer_
     query = scoped(actor).outerjoin(Run, Run.id == latest_id).outerjoin(
         RefundProposal, RefundProposal.id == func.coalesce(Run.proposal_id, Run.blocking_proposal_id)).add_columns(
             display, updated, Run.id, Run.proposal_id, RefundProposal.status, Run.blocking_proposal_id,
-            Run.stale_reason, Run.decision_reason)
+            Run.stale_reason, Run.decision_reason, Customer.name, Run.state)
     if case_id:
         query = query.where(Case.id == case_id)
     if customer_id:
@@ -242,11 +244,11 @@ def queue(session: Session, actor: Actor, *, case_id=None, state=None, customer_
         column, value = after(cursor, updated, Case.id)
         query = query.where(column < value)
     rows = session.execute(query.order_by(updated.desc(), Case.id.desc()).limit(limit + 1)).all()
-    items = [{"id": c.id, "customer_id": c.customer_id, "request": c.request, "state": status,
+    items = [{"id": c.id, "customer_alias": alias, "latest_run_state": run_state, "customer_id": c.customer_id, "request": c.request, "state": status,
               "updated_at": stamp, "created_at": c.created_at, "version": c.version,
               "latest_run_id": rid, "proposal_id": pid, "proposal_status": proposal_status,
               "blocking_proposal_id": blocker, "stale_reason": stale, "decision_reason": reason}
-             for c, status, stamp, rid, pid, proposal_status, blocker, stale, reason in rows[:limit]]
+             for c, status, stamp, rid, pid, proposal_status, blocker, stale, reason, alias, run_state in rows[:limit]]
     if case_id:
         if not items:
             raise review.not_found("Case")
