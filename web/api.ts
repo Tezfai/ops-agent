@@ -12,6 +12,9 @@ export type Payment = {
   status: string;
   captured_at: string;
   refunded: boolean;
+  method_group: number;
+  invoice_amount_cents?: number | null;
+  invoice_currency?: string | null;
 };
 export type Case = {
   id: string;
@@ -77,49 +80,122 @@ export class Failure extends Error {
 }
 export let demo = false;
 let csrf = "";
+// Session changes invalidate data; identity checks only supersede other checks.
+let generation = 0;
+let identityGeneration = 0;
+export class StaleRequest extends Error {
+  constructor() {
+    super("This response belongs to an obsolete view.");
+  }
+}
+export class StaleIdentity extends StaleRequest {
+  constructor() {
+    super();
+    this.message = "A newer identity check owns the current response.";
+  }
+}
+export function invalidateRequests() {
+  generation++;
+}
+export function requestGeneration() {
+  return generation;
+}
+
 export async function request<T>(
   path: string,
   body?: object,
   key?: string,
+  logoutToken?: string,
+  owner?: number,
+  signal?: AbortSignal,
 ): Promise<T> {
+  const identity = path === "/me";
+  const requestOwner = owner ?? generation;
+  if (requestOwner !== generation || signal?.aborted) throw new StaleRequest();
+  const identityOwner = identity ? ++identityGeneration : undefined;
+  function assertCurrent() {
+    if (requestOwner !== generation || signal?.aborted) throw new StaleRequest();
+    if (identityOwner !== undefined && identityOwner !== identityGeneration)
+      throw new StaleIdentity();
+  }
+
   const headers: Record<string, string> = {};
   if (demo) headers["X-Demo-Persona"] = sessionStorage.persona || "analyst";
   if (body) {
     headers["Content-Type"] = "application/json";
-    if (csrf) headers["X-CSRF-Token"] = csrf;
+    const token = logoutToken ?? csrf;
+    if (token) headers["X-CSRF-Token"] = token;
     if (key) headers["Idempotency-Key"] = key;
   }
-  const response = await fetch(
-    path.startsWith("/auth/") ? path : "/api/v1" + path,
-    {
-      method: body ? "POST" : "GET",
-      headers,
-      body: body ? JSON.stringify(body) : undefined,
-      cache: "no-store",
-    },
-  );
-  if (!response.ok) {
-    const data = await response.json().catch(() => ({}));
-    if (response.status === 401) window.dispatchEvent(new Event("expired"));
-    throw new Failure(
-      response.status,
-      data.reason,
-      response.status === 429
-        ? "Queue full. Retry in 5 seconds."
-        : typeof data.detail === "string"
-          ? data.detail
-          : "Request failed. Refresh and retry.",
+  const timeout =
+    identity || path === "/auth/logout" ? AbortSignal.timeout(8000) : undefined;
+  const requestSignal =
+    signal && timeout
+      ? AbortSignal.any([signal, timeout])
+      : signal ?? timeout;
+  let response: Response;
+  try {
+    response = await fetch(
+      path.startsWith("/auth/") ? path : "/api/v1" + path,
+      {
+        signal: requestSignal,
+        method: body ? "POST" : "GET",
+        headers,
+        body: body ? JSON.stringify(body) : undefined,
+        cache: "no-store",
+      },
+    );
+  } catch (error) {
+    assertCurrent();
+    throw error;
+  }
+  assertCurrent();
+  if (response.status === 204) return undefined as T;
+
+  // Headers can arrive long before the body. Check ownership again even if
+  // decoding failed, before returning data or acting on an HTTP denial.
+  const data = await response.json().catch(() => undefined);
+  assertCurrent();
+  if (response.ok) {
+    if (data === undefined)
+      throw new Error("Could not read the response. Refresh and retry.");
+    return data as T;
+  }
+
+  const reason = typeof data?.reason === "string" ? data.reason : "";
+  if (
+    response.status === 401 ||
+    (response.status === 403 && (identity || reason === "membership_required"))
+  ) {
+    invalidateRequests();
+    csrf = "";
+    window.dispatchEvent(
+      new CustomEvent("expired", { detail: response.status }),
     );
   }
-  return response.status === 204 ? (undefined as T) : response.json();
+  throw new Failure(
+    response.status,
+    reason,
+    response.status === 429
+      ? "Queue full. Retry in 5 seconds."
+      : typeof data?.detail === "string"
+        ? data.detail
+        : "Request failed. Refresh and retry.",
+  );
 }
 export async function identity() {
   demo = (await request<{ demo: boolean }>("/console-config")).demo;
+
   const user = await request<User>("/me");
   csrf = user.csrf_token || "";
   return user;
 }
-export async function pages<T>(path: string, retry = true): Promise<T[]> {
+export async function pages<T>(
+  path: string,
+  retry = true,
+  owner?: number,
+  signal?: AbortSignal,
+): Promise<T[]> {
   let cursor: string | null = null;
   const rows: T[] = [];
   try {
@@ -129,6 +205,11 @@ export async function pages<T>(path: string, retry = true): Promise<T[]> {
           (path.includes("?") ? "&" : "?") +
           "limit=100" +
           (cursor ? "&cursor=" + encodeURIComponent(cursor) : ""),
+        undefined,
+        undefined,
+        undefined,
+        owner,
+        signal,
       );
       rows.push(...page.items);
       cursor = page.next_cursor;
@@ -136,7 +217,7 @@ export async function pages<T>(path: string, retry = true): Promise<T[]> {
     return rows;
   } catch (e) {
     if (retry && e instanceof Failure && e.reason === "activity_changed")
-      return pages<T>(path, false);
+      return pages<T>(path, false, owner, signal);
     throw e;
   }
 }

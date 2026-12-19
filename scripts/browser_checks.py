@@ -1,4 +1,5 @@
 """Run Playwright against a temporary loopback server and disposable test schemas."""
+import asyncio
 import os
 import socket
 import subprocess
@@ -23,9 +24,15 @@ WEB = Path(__file__).resolve().parents[1] / "web"
 
 
 class SlowMock(ScriptedModel):
+    def __init__(self, release: Path):
+        self.release = release
+
     def next_turn(self, history):
-        if len(history) == 1:
-            time.sleep(2)  # give the browser time to reload during inference
+        deadline = time.monotonic() + 20
+        while not self.release.exists():
+            if time.monotonic() >= deadline:
+                raise TimeoutError("Browser did not confirm the active reload")
+            time.sleep(.05)
         return super().next_turn(history)
 
 
@@ -48,10 +55,26 @@ def check(engine, scenario):
         payment_ids = seed_scenario(db, scenario != "separate")
         # Only the harness edits seeded evidence. Playwright signals when the dialog is open.
         correction = Path(tmp) / "correct"
+        release = Path(tmp) / "release"
+        rendezvous = asyncio.Event()
+        arrivals = 0
+
+        async def test_app(scope, receive, send):
+            # Both real requests must arrive before either can execute.
+            nonlocal arrivals
+            if (scenario == "race" and scope["type"] == "http" and scope["method"] == "POST"
+                    and scope["path"].endswith("/approve")
+                    and dict(scope["headers"]).get(b"x-demo-persona") == b"reviewer"):
+                arrivals += 1
+                if arrivals == 2:
+                    rendezvous.set()
+                await asyncio.wait_for(rendezvous.wait(), timeout=10)
+            await app(scope, receive, send)
+
         app.state.session_factory = sessionmaker(db, expire_on_commit=False)
         sock.bind(("127.0.0.1", 0))
         url = f"http://127.0.0.1:{sock.getsockname()[1]}"
-        server = uvicorn.Server(uvicorn.Config(app, access_log=False, log_level="warning"))
+        server = uvicorn.Server(uvicorn.Config(test_app, access_log=False, log_level="warning"))
         thread = threading.Thread(target=server.run, kwargs={"sockets": [sock]}, daemon=True)
         thread.start()
         try:
@@ -64,7 +87,7 @@ def check(engine, scenario):
             env = {k: v for k, v in os.environ.items() if k.upper() in {
                 "PATH", "HOME", "USERPROFILE", "LOCALAPPDATA", "SYSTEMROOT", "TEMP", "TMP",
                 "PROGRAMFILES", "PROGRAMFILES(X86)", "SYSTEMDRIVE", "APPDATA", "COMSPEC", "PATHEXT", "CI", "PLAYWRIGHT_BROWSERS_PATH"}}
-            env.update(CONSOLE_URL=url, SCENARIO=scenario, CORRECTION_SIGNAL=str(correction))
+            env.update(CONSOLE_URL=url, SCENARIO=scenario, CORRECTION_SIGNAL=str(correction), RELEASE_SIGNAL=str(release))
             if sys.platform == "win32":
                 env["EDGE_CHANNEL"] = "msedge"
             with subprocess.Popen(["node", "node_modules/@playwright/test/cli.js", "test", "--workers=1"],
@@ -77,7 +100,7 @@ def check(engine, scenario):
                         if correction.exists():
                             correct_evidence(db, scenario, payment_ids)
                             correction.unlink()
-                        if not work_once(db, app.state.settings, SlowMock()):
+                        if not work_once(db, app.state.settings, SlowMock(release)):
                             time.sleep(.1)
                     if tests.returncode:
                         raise SystemExit(tests.returncode)
@@ -103,7 +126,7 @@ def main():
                       ALLOW_HOSTED_CALLS="false")
     engine = create_database_engine(value)
     try:
-        for scenario in ("duplicate", "separate", "reject", "replacement", "stale"):
+        for scenario in ("duplicate", "separate", "reject", "replacement", "stale", "race", "lost"):
             check(engine, scenario)
     finally:
         engine.dispose()

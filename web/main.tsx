@@ -1,4 +1,4 @@
-import React, { useEffect, useState, useRef } from "react";
+import React, { useEffect, useLayoutEffect, useState, useRef } from "react";
 import { createRoot } from "react-dom/client";
 import {
   Layers,
@@ -33,6 +33,10 @@ import {
   Detail,
   Run,
   Entry,
+  invalidateRequests,
+  requestGeneration,
+  StaleRequest,
+  StaleIdentity,
   Payment,
 } from "./api";
 
@@ -48,7 +52,7 @@ const words = (s: string) =>
 const date = (s: string) =>
   new Date(s).toLocaleString("en-CA", {
     dateStyle: "medium",
-    timeStyle: "short",
+    timeStyle: "medium",
   });
 const money = (p: Pick<Payment, "currency" | "amount_cents">) =>
   p.currency + " " + (p.amount_cents / 100).toFixed(2);
@@ -115,10 +119,15 @@ function Modal({
   children: React.ReactNode;
 }) {
   const ref = useRef<HTMLDialogElement>(null);
-  useEffect(() => {
+  useLayoutEffect(() => {
     const d = ref.current!;
+    const opener = document.activeElement;
     d.showModal();
-    return () => d.close();
+    d.querySelector("textarea")?.focus();
+    return () => {
+      d.close();
+      if (opener instanceof HTMLElement && opener.isConnected) opener.focus();
+    };
   }, []);
   return (
     <dialog
@@ -148,7 +157,7 @@ function Create({ close }: { close: () => void }) {
               "/cases",
               Object.fromEntries(new FormData(e.currentTarget)),
             );
-            location.hash = "cases/" + result.id;
+            location.hash = "cases/" + result.id + queueQuery();
           } catch (e) {
             fail((e as Error).message);
             set(false);
@@ -169,7 +178,6 @@ function Create({ close }: { close: () => void }) {
         <label>
           Customer request
           <textarea
-            autoFocus
             required
             name="request"
             maxLength={500}
@@ -189,7 +197,12 @@ function Create({ close }: { close: () => void }) {
     </Modal>
   );
 }
-type Context = { user: User; refresh: () => void };
+type Context = { user: User; refresh: (notice?: string) => void };
+function queueQuery() {
+  const search = location.hash.split("?")[1];
+  return search ? "?" + search : "";
+}
+
 function Queue({
   user,
   rows,
@@ -316,7 +329,13 @@ function Queue({
         {results.map((c) => (
           <a
             className="grid row"
-            href={"#" + (activity ? "activity" : "cases") + "/" + c.id}
+            href={
+              "#" +
+              (activity ? "activity" : "cases") +
+              "/" +
+              c.id +
+              queueQuery()
+            }
             key={c.id}
           >
             <b>#{short(c.id)}</b>
@@ -348,18 +367,59 @@ function Queue({
   );
 }
 
-function Decisions(props: { p: Proposal } & Context) {
+function Decisions({
+  evidence,
+  ...props
+}: { p: Proposal; evidence?: Payment[] } & Context) {
   const { p } = props;
+  const missing =
+    p.review_actions?.includes("approve") &&
+    !evidence?.some((pay) => pay.id === p.payment_id);
+  const visible = missing
+    ? {
+        ...p,
+        review_actions: p.review_actions?.filter(
+          (action) => action !== "approve",
+        ),
+      }
+    : p;
   // Discard any open confirmation when a background refresh changes its target.
   const key = JSON.stringify([
-    p.id, p.version, p.status, p.evidence_version, p.current_evidence_version,
-    p.payment_id, p.amount_cents, p.currency, p.stale_reason, p.review_actions,
+    p.id,
+    p.version,
+    p.status,
+    p.evidence_version,
+    p.current_evidence_version,
+    p.payment_id,
+    p.amount_cents,
+    p.currency,
+    p.stale_reason,
+    visible.review_actions,
   ]);
-  return <DecisionPanel key={key} {...props} />;
+  const previous = useRef(key);
+  useLayoutEffect(() => {
+    if (previous.current !== key)
+      document.getElementById("decision-result")?.focus();
+    previous.current = key;
+  }, [key]);
+  return (
+    <>
+      {missing && (
+        <p role="status">
+          Approval unavailable without payment evidence. Ask an analyst to
+          investigate this payment in a case, then reopen the proposal.
+        </p>
+      )}
+      <DecisionPanel key={key} {...props} p={visible} />
+    </>
+  );
 }
 
 function DecisionPanel({ user, p, refresh }: { p: Proposal } & Context) {
-  const [selection, choose] = useState<{ action: ReviewAction; target: Proposal }>(),
+  const [selection, choose] = useState<{
+      action: ReviewAction;
+      target: Proposal;
+    }>(),
     [busy, set] = useState(false);
   async function submit(e: React.FormEvent<HTMLFormElement>) {
     e.preventDefault();
@@ -367,7 +427,9 @@ function DecisionPanel({ user, p, refresh }: { p: Proposal } & Context) {
     const { action, target } = selection;
     const reason = new FormData(e.currentTarget).get("reason");
     set(true);
-    const storage = "approval:" + user.actor_id + ":" + target.id + ":" + target.version;
+    let message = "";
+    const storage =
+      "approval:" + user.actor_id + ":" + target.id + ":" + target.version;
     try {
       const key = sessionStorage.getItem(storage) || crypto.randomUUID();
       if (action === "approve") sessionStorage.setItem(storage, key);
@@ -377,17 +439,22 @@ function DecisionPanel({ user, p, refresh }: { p: Proposal } & Context) {
         action === "approve" ? key : undefined,
       );
     } catch (e) {
-      sessionStorage.reviewNotice =
-        (e as Error).message + " Check the current decision below.";
+      message = (e as Error).message + " Check the current decision below.";
     } finally {
       choose(undefined);
-      refresh();
+      refresh(message);
     }
   }
   return (
     <section className="panel">
       <div className="between">
-        <h2>Proposal</h2>
+        <h2
+          id="decision-result"
+          tabIndex={-1}
+          aria-label={"Proposal " + words(p.status) + " " + proposalMoney(p)}
+        >
+          Proposal
+        </h2>
         <Badge state={p.status} />
       </div>
       <h3>{proposalMoney(p)}</h3>
@@ -430,7 +497,19 @@ function DecisionPanel({ user, p, refresh }: { p: Proposal } & Context) {
           <React.Fragment key={id}>
             <dt>Case</dt>
             <dd>
-              <a href={"#cases/" + id}>#{short(id)}</a>
+              {location.hash.split("?")[0].endsWith("/" + id) ? (
+                <span>#{short(id)} (current case)</span>
+              ) : (
+                <a
+                  href={
+                    /^(#cases|#activity)\//.test(location.hash)
+                      ? location.hash.split("/")[0] + "/" + id + queueQuery()
+                      : "#cases/" + id
+                  }
+                >
+                  #{short(id)}
+                </a>
+              )}
             </dd>
           </React.Fragment>
         ))}
@@ -451,8 +530,7 @@ function DecisionPanel({ user, p, refresh }: { p: Proposal } & Context) {
         <div className="receipt">
           Simulated refund receipt
           <br />
-          <strong>{money(p.refund)}</strong>{" "}
-          <Reference value={p.refund.id} />
+          <strong>{money(p.refund)}</strong> <Reference value={p.refund.id} />
         </div>
       )}
       {p.stale_reason && (
@@ -506,7 +584,11 @@ function DecisionPanel({ user, p, refresh }: { p: Proposal } & Context) {
               <p>Only stale proposals can be invalidated.</p>
             )}
             <footer>
-              <button type="button" disabled={busy} onClick={() => choose(undefined)}>
+              <button
+                type="button"
+                disabled={busy}
+                onClick={() => choose(undefined)}
+              >
                 Cancel
               </button>
               <button disabled={busy} className="primary">
@@ -521,6 +603,8 @@ function DecisionPanel({ user, p, refresh }: { p: Proposal } & Context) {
 }
 
 type Data = {
+  evidence?: Payment[];
+  evidenceError?: string;
   rows?: Case[];
   proposals?: Proposal[];
   item?: Detail;
@@ -528,29 +612,159 @@ type Data = {
   proposal?: Proposal;
   events?: Entry[];
 };
-async function load(view: string, id: string, user: User): Promise<Data> {
+async function load(
+  view: string,
+  id: string,
+  user: User,
+  owner = requestGeneration(),
+  signal?: AbortSignal,
+): Promise<Data> {
   if (id && !/^[a-f0-9-]{36}$/.test(id)) throw Error("Invalid reference");
   if (view === "evaluations") return {};
   if (view === "review" || view === "history" || user.role === "auditor") {
-    if (id) return { proposal: await request("/proposals/" + id) };
+    if (id) {
+      const proposal = await request<Proposal>(
+        "/proposals/" + id,
+        undefined,
+        undefined,
+        undefined,
+        owner,
+        signal,
+      );
+      const linked = proposal.case_ids?.[0];
+      let evidence: Payment[] | undefined;
+      let evidenceError: string | undefined;
+      if (
+        linked &&
+        user.role === "reviewer" &&
+        proposal.status === "pending"
+      ) {
+        try {
+          evidence = (
+            await request<Detail>(
+              "/cases/" + linked,
+              undefined,
+              undefined,
+              undefined,
+              owner,
+              signal,
+            )
+          ).evidence;
+        } catch (e) {
+          if (
+            e instanceof Failure &&
+            e.status < 500 &&
+            e.status !== 408 &&
+            e.status !== 429
+          )
+            throw e;
+          if (e instanceof StaleRequest) throw e;
+          evidenceError = (e as Error).message;
+        }
+      }
+      return { proposal, evidence, evidenceError };
+    }
     if (view === "review" && user.role !== "auditor")
-      return { proposals: await pages("/proposals?status=pending") };
-    const proposals = await pages<Proposal>("/proposals");
+      return {
+        proposals: await pages(
+          "/proposals?status=pending",
+          true,
+          owner,
+          signal,
+        ),
+      };
+    const proposals = await pages<Proposal>(
+      "/proposals",
+      true,
+      owner,
+      signal,
+    );
     return { proposals: proposals.filter((p) => p.status !== "pending") };
   }
-  if (!id) return { rows: await pages("/cases") };
+  if (!id) return { rows: await pages("/cases", true, owner, signal) };
   const path = "/cases/" + id,
-    item = await request<Detail>(path);
+    item = await request<Detail>(
+      path,
+      undefined,
+      undefined,
+      undefined,
+      owner,
+      signal,
+    );
   const pid = item.proposal_id || item.blocking_proposal_id;
   const [run, proposal, events] = await Promise.all([
     item.latest_run_id
-      ? request<Run>("/runs/" + item.latest_run_id)
+      ? request<Run>(
+          "/runs/" + item.latest_run_id,
+          undefined,
+          undefined,
+          undefined,
+          owner,
+          signal,
+        )
       : undefined,
-    pid ? request<Proposal>("/proposals/" + pid) : undefined,
-    pages<Entry>(path + "/events"),
+    pid
+      ? request<Proposal>(
+          "/proposals/" + pid,
+          undefined,
+          undefined,
+          undefined,
+          owner,
+          signal,
+        )
+      : undefined,
+    pages<Entry>(path + "/events", true, owner, signal),
   ]);
   return { item, run, proposal, events };
 }
+function Comparison({ payments, p }: { payments: Payment[]; p?: Proposal }) {
+  const captures = payments.filter((p) => p.status === "captured");
+  if (captures.length < 2) return null;
+  const groups = new Map<string, Payment[]>();
+  for (const payment of captures) {
+    const key = payment.currency + payment.amount_cents;
+    const group = groups.get(key) ?? [];
+    group.push(payment);
+    groups.set(key, group);
+  }
+  return (
+    <>
+      {new Set(captures.map((x) => x.currency)).size > 1 && (
+        <p>Different currencies · compare captures separately</p>
+      )}
+      {p?.invoice_id && (
+        <p>
+          Target invoice #{short(p.invoice_id)} ·{" "}
+          {
+            captures.filter(
+              (x) =>
+                x.invoice_id === p.invoice_id &&
+                x.currency === p.currency &&
+                x.amount_cents === p.amount_cents,
+            ).length
+          }{" "}
+          matching captures of {money(p)}
+        </p>
+      )}
+      {Array.from(groups, ([key, group]) => {
+        if (group.length < 2) return null;
+        const invoices = new Set(group.map((p) => p.invoice_id)).size;
+        const methods = new Set(group.map((p) => p.method_group)).size;
+        return (
+          <p key={key} className="comparison">
+            {group.length} captures of {money(group[0])} ·{" "}
+            {invoices === 1 ? "Same invoice" : invoices + " different invoices"}{" "}
+            ·{" "}
+            {methods === 1
+              ? "Same payment method"
+              : methods + " different payment methods"}
+          </p>
+        );
+      })}
+    </>
+  );
+}
+
 function Workspace({ data, user, refresh }: { data: Data } & Context) {
   const { item: c, run, proposal: p, events } = data;
   const [busy, set] = useState(false);
@@ -560,15 +774,18 @@ function Workspace({ data, user, refresh }: { data: Data } & Context) {
     try {
       await request("/cases/" + c!.id + "/runs", {});
     } catch (e) {
-      sessionStorage.reviewNotice = (e as Error).message;
+      refresh((e as Error).message);
+      return;
     }
     refresh();
   }
   return (
     <>
-      <a className="back" href="#cases">
+      <a className="back" href={location.hash.split("/")[0] + queueQuery()}>
         <ArrowLeft />
-        Case queue
+        {location.hash.startsWith("#activity/")
+          ? "Case activity"
+          : "Case queue"}
       </a>
       <div className="heading">
         <div>
@@ -585,42 +802,7 @@ function Workspace({ data, user, refresh }: { data: Data } & Context) {
             <h2>Customer request</h2>
             <p>{c.request}</p>
           </section>
-          <section className="panel evidence">
-            <h2>Payment evidence · {c.evidence.length}</h2>
-            {c.evidence.length === 0 && (
-              <p>
-                Payment records appear when the investigation retrieves them.
-              </p>
-            )}
-            {c.evidence.map((pay) => (
-              <article
-                key={pay.id}
-                className={pay.id === p?.payment_id ? "target" : ""}
-              >
-                <div className="between">
-                  <b>{money(pay)}</b>
-                  <Badge state={pay.refunded ? "refunded" : pay.status} />
-                </div>
-                {pay.id === p?.payment_id && (
-                  <strong>{c.blocking_proposal_id === p.id ? "Blocking proposal" : "Proposal target"}</strong>
-                )}
-                <dl>
-                  <dt>Payment</dt>
-                  <dd>
-                    <Reference value={pay.id} />
-                  </dd>
-                  <dt>Invoice</dt>
-                  <dd>
-                    <Reference value={pay.invoice_id} />
-                  </dd>
-                  <dt>Captured</dt>
-                  <dd>{date(pay.captured_at)}</dd>
-                  <dt>Prior refund</dt>
-                  <dd>{pay.refunded ? "Yes" : "No"}</dd>
-                </dl>
-              </article>
-            ))}
-          </section>
+          <Evidence c={c} p={p} />
           <section className="panel timeline">
             <h2>Activity</h2>
             {events?.map((e) => (
@@ -667,7 +849,12 @@ function Workspace({ data, user, refresh }: { data: Data } & Context) {
           </section>
           {p && (
             <div className="decision">
-              <Decisions p={p} user={user} refresh={refresh} />
+              <Decisions
+                p={p}
+                evidence={c.evidence}
+                user={user}
+                refresh={refresh}
+              />
             </div>
           )}
         </div>
@@ -680,13 +867,30 @@ function Screen({
   view,
   id,
   user,
-  refresh,
-}: Context & { view: string; id: string }) {
+  refresh: retry,
+  focusRoute,
+}: Context & {
+  view: string;
+  id: string;
+  focusRoute: React.RefObject<string | null>;
+}) {
   const [data, show] = useState<Data>(),
     [error, fail] = useState("");
-  const [notice] = useState(() => sessionStorage.reviewNotice);
+  const [notice, notify] = useState("");
+  const [revision, reload] = useState(0);
+  function refresh(message = "") {
+    notify(message);
+    show(undefined);
+    reload((n) => n + 1);
+  }
+  useLayoutEffect(() => {
+    if (!data) return;
+    if ((revision || focusRoute.current === location.hash) && data.proposal)
+      document.getElementById("decision-result")?.focus();
+    focusRoute.current = null;
+  }, [revision, !!data]);
   useEffect(() => {
-    sessionStorage.removeItem("reviewNotice");
+    const controller = new AbortController();
     let generation = 0,
       timer: number,
       delay = 750;
@@ -695,7 +899,34 @@ function Screen({
       const seq = ++generation;
       if (document.hidden) return;
       try {
-        const result = await load(view, id, user);
+        if (!demo) {
+          const current = await request<User>(
+            "/me",
+            undefined,
+            undefined,
+            undefined,
+            undefined,
+            controller.signal,
+          );
+          if (seq !== generation) return;
+          if (
+            current.actor_id !== user.actor_id ||
+            current.role !== user.role ||
+            current.workspace !== user.workspace ||
+            current.csrf_token !== user.csrf_token
+          ) {
+            invalidateRequests();
+            location.reload();
+            return;
+          }
+        }
+        const result = await load(
+          view,
+          id,
+          user,
+          requestGeneration(),
+          controller.signal,
+        );
         if (seq !== generation) return;
         show(result);
         fail("");
@@ -704,22 +935,29 @@ function Screen({
           delay = Math.min(delay * 1.5, 5000);
         }
       } catch (e) {
+        if (e instanceof StaleIdentity) {
+          if (seq === generation && !controller.signal.aborted)
+            timer = window.setTimeout(get, 0);
+          return;
+        }
+        if (e instanceof StaleRequest) return;
         if (seq === generation) fail((e as Error).message);
       }
     }
     get();
-    document.addEventListener("visibilitychange", get);
+    if (demo) document.addEventListener("visibilitychange", get);
     return () => {
+      controller.abort();
       generation++;
       clearTimeout(timer);
       document.removeEventListener("visibilitychange", get);
     };
-  }, [view, id, user]);
+  }, [view, id, user, revision]);
   if (error)
     return (
       <section className="panel">
         <p role="alert">{error}</p>
-        <button onClick={refresh}>Retry</button>
+        <button onClick={() => retry()}>Retry</button>
       </section>
     );
   if (!data) return <p role="status">Loading workspace…</p>;
@@ -766,7 +1004,33 @@ function Screen({
             <ArrowLeft />
             Proposals
           </a>
-          <Decisions p={data.proposal} user={user} refresh={refresh} />
+          {data.proposal.status === "pending" ? (
+            <>
+              {data.evidenceError && (
+                <>
+                  <p role="alert">Evidence unavailable. {data.evidenceError}</p>
+                  <button onClick={() => refresh()}>Retry evidence</button>
+                </>
+              )}
+              {data.evidence?.length ? (
+                <Evidence c={{ evidence: data.evidence }} p={data.proposal} />
+              ) : (
+                !data.evidenceError && <p>Linked case evidence unavailable.</p>
+              )}
+            </>
+          ) : (
+            <p>
+              Historical decision
+              {data.proposal.refund &&
+                " · receipt values reflect the original refund"}
+            </p>
+          )}
+          <Decisions
+            p={data.proposal}
+            evidence={data.evidence}
+            user={user}
+            refresh={refresh}
+          />
         </>
       )}
       {view === "evaluations" && (
@@ -786,48 +1050,182 @@ function App() {
     [user, login] = useState<User>(),
     [error, fail] = useState("");
   const [rev, bump] = useState(0);
+  const [gate, lock] = useState<
+    "" | "revoked" | "checking" | "retry" | "failed" | "logout" | "changed"
+  >("checking");
+  const epoch = useRef(0);
+  const focusRoute = useRef<string | null>(null);
+  const originalSessionLogout = useRef(false);
+  const sameActor = (a: User, b: User) =>
+    a.actor_id === b.actor_id &&
+    a.workspace === b.workspace &&
+    a.role === b.role;
+  async function signOut() {
+    if (!user) return;
+    focusRoute.current = null;
+    invalidateRequests();
+    const seq = ++epoch.current;
+    const original = gate === "revoked" || originalSessionLogout.current;
+    originalSessionLogout.current = original;
+    lock("logout");
+    try {
+      // Membership is unnecessary for logout. Only the original session's
+      // CSRF token can authorize this POST, even if the cookie changes.
+      if (!original) {
+        let current: User;
+        try {
+          current = await request<User>("/me");
+        } catch (e) {
+          if (!(e instanceof StaleIdentity)) throw e;
+          current = await request<User>("/me");
+        }
+        if (seq !== epoch.current) return;
+        if (
+          !sameActor(current, user) ||
+          current.csrf_token !== user.csrf_token
+        ) {
+          originalSessionLogout.current = false;
+          invalidateRequests();
+          lock("changed");
+          return;
+        }
+      }
+      if (!user.csrf_token) throw Error("Missing original session");
+      await request("/auth/logout", {}, undefined, user.csrf_token);
+      if (seq === epoch.current) location.reload();
+    } catch {
+      if (seq === epoch.current) lock("retry");
+    }
+  }
   const refresh = () => bump((n) => n + 1);
   useEffect(() => {
     const navigate = () => {
+      focusRoute.current = null;
       route(location.hash);
       scrollTo(0, 0);
     };
-    const expired = () => {
+    const expired = (event: Event) => {
+      epoch.current++;
+      focusRoute.current = null;
+      if ((event as CustomEvent).detail === 403) {
+        lock("revoked");
+        return;
+      }
       login(undefined);
+      lock("");
       fail("Sign in to continue.");
     };
     addEventListener("hashchange", navigate);
     addEventListener("expired", expired);
+    const seq = ++epoch.current;
     identity()
-      .then(login)
-      .catch((e) =>
-        fail(
-          e instanceof Failure && e.status === 401
-            ? "Sign in to continue."
-            : e.message,
-        ),
-      );
+      .then((u) => {
+        if (seq !== epoch.current) return;
+        login(u);
+        lock("");
+      })
+      .catch(() => {
+        if (seq === epoch.current) {
+          lock("");
+          fail("Unable to verify access. Retry.");
+        }
+      });
     return () => {
       removeEventListener("hashchange", navigate);
       removeEventListener("expired", expired);
     };
   }, []);
+  useEffect(() => {
+    if (!user || demo || (gate && gate !== "checking")) return;
+    async function verify(conceal: boolean) {
+      const seq = ++epoch.current;
+      if (conceal) {
+        invalidateRequests();
+        if (
+          document.querySelector("dialog[open]") &&
+          document.getElementById("decision-result")
+        )
+          focusRoute.current = location.hash;
+        lock("checking");
+      }
+      if (document.hidden) return;
+      try {
+        const current = await request<User>("/me");
+        if (seq !== epoch.current) return;
+        if (
+          !sameActor(current, user!) ||
+          current.csrf_token !== user!.csrf_token
+        ) {
+          invalidateRequests();
+          lock("checking");
+          location.reload();
+          return;
+        }
+        lock("");
+      } catch (e) {
+        if (e instanceof StaleIdentity) return;
+        if (seq === epoch.current) lock("failed");
+      }
+    }
+    const visibility = () => void verify(true);
+    document.addEventListener("visibilitychange", visibility);
+    const timer = setInterval(() => {
+      if (!gate && !document.hidden) void verify(false);
+    }, 60000);
+    return () => {
+      clearInterval(timer);
+      document.removeEventListener("visibilitychange", visibility);
+    };
+  }, [user, gate]);
+  if (gate)
+    return (
+      <main>
+        <h1>Ops Agent</h1>
+        {gate === "revoked" ? (
+          <>
+            <p role="alert">
+              Workspace access denied. Your session may still be active.
+              Sign-out was not confirmed.
+            </p>
+            {user?.csrf_token ? (
+              <button onClick={signOut}>End original session</button>
+            ) : (
+              <>
+                <button onClick={() => location.reload()}>Retry</button>
+                {!demo && <SharedLogin />}
+              </>
+            )}
+          </>
+        ) : gate === "retry" ? (
+          <>
+            <p role="alert">
+              Sign-out was not confirmed. Your session may still be active.
+            </p>
+            <button onClick={signOut}>Retry sign out</button>
+          </>
+        ) : gate === "changed" || gate === "failed" ? (
+          <>
+            <p role="alert">
+              {gate === "changed"
+                ? "Account changed. Sign-out was not confirmed."
+                : "Access could not be verified."}
+            </p>
+            <button onClick={() => location.reload()}>Retry</button>
+          </>
+        ) : (
+          <p role="status">
+            {gate === "logout" ? "Signing out…" : "Checking access…"}
+          </p>
+        )}
+      </main>
+    );
   if (!user)
     return (
       <main>
         <h1>Ops Agent</h1>
         <p role="status">{error || "Opening workspace…"}</p>
         {error && <button onClick={() => location.reload()}>Retry</button>}
-        {error && !demo && (
-          <form action="/auth/login">
-            <input type="hidden" name="return" value="console" />
-            <label>
-              Workspace
-              <input required name="workspace" />
-            </label>
-            <button className="primary">Sign in</button>
-          </form>
-        )}
+        {error && !demo && <SharedLogin />}
       </main>
     );
   const [page, id] = hash.slice(1).split("?")[0].split("/");
@@ -898,21 +1296,16 @@ function App() {
                 <span title={user.actor_id}>
                   {words(user.role)} · {user.actor_id.slice(-6)}
                 </span>
-                <button
-                  onClick={async () => {
-                    await request("/auth/logout", {});
-                    location.reload();
-                  }}
-                >
-                  Sign out
-                </button>
+                <button onClick={signOut}>Sign out</button>
               </>
             )}
           </div>
         </header>
         <main>
+          {error && <p role="alert">{error}</p>}
           <Screen
             key={view + id + rev}
+            focusRoute={focusRoute}
             view={view}
             id={id}
             user={user}
@@ -924,3 +1317,78 @@ function App() {
   );
 }
 createRoot(document.getElementById("root")!).render(<App />);
+
+function SharedLogin() {
+  return (
+    <form action="/auth/login">
+      <input type="hidden" name="return" value="console" />
+      <label>
+        Workspace
+        <input required name="workspace" />
+      </label>
+      <button className="primary">Sign in</button>
+    </form>
+  );
+}
+
+function Evidence({
+  c,
+  p,
+}: {
+  c: { evidence: Payment[]; blocking_proposal_id?: string | null };
+  p?: Proposal;
+}) {
+  return (
+    <section className="panel evidence">
+      <h2>Payment evidence · {c.evidence.length}</h2>
+      {c.evidence.length === 0 && (
+        <p>Payment records appear when the investigation retrieves them.</p>
+      )}
+      <Comparison payments={c.evidence} p={p} />
+      {c.evidence.map((pay) => (
+        <article
+          key={pay.id}
+          className={pay.id === p?.payment_id ? "target" : ""}
+        >
+          <div className="between">
+            <b>{money(pay)}</b>
+            <Badge state={pay.refunded ? "refunded" : pay.status} />
+          </div>
+          {pay.id === p?.payment_id && (
+            <strong>
+              {c.blocking_proposal_id === p.id
+                ? "Blocking proposal"
+                : "Proposal target"}
+            </strong>
+          )}
+          {p?.invoice_id === pay.invoice_id && <small>Target invoice</small>}
+          <dl>
+            <dt>Payment</dt>
+            <dd>
+              <Reference value={pay.id} />
+            </dd>
+            <dt>Invoice</dt>
+            <dd>
+              <Reference value={pay.invoice_id} />
+            </dd>
+            <dt>Invoice total</dt>
+            <dd>
+              {pay.invoice_amount_cents != null && pay.invoice_currency
+                ? money({
+                    amount_cents: pay.invoice_amount_cents,
+                    currency: pay.invoice_currency,
+                  })
+                : "Not recorded"}
+            </dd>
+            <dt>Payment method</dt>
+            <dd>Group {pay.method_group + 1}</dd>
+            <dt>Captured</dt>
+            <dd>{date(pay.captured_at)}</dd>
+            <dt>Prior refund</dt>
+            <dd>{pay.refunded ? "Yes" : "No"}</dd>
+          </dl>
+        </article>
+      ))}
+    </section>
+  );
+}

@@ -8,7 +8,7 @@ test.use({
   channel: process.env.EDGE_CHANNEL,
   viewport: { width: 1440, height: 900 },
 });
-test.setTimeout(60000);
+test.setTimeout(90000);
 const scenario = process.env.SCENARIO;
 const button = (page, name) => page.getByRole("button", { name, exact: true });
 async function correctEvidence() {
@@ -17,8 +17,39 @@ async function correctEvidence() {
   await expect.poll(() => existsSync(signal)).toBe(false);
 }
 async function refreshVisible(page) {
-  await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
+  await page.evaluate(() =>
+    document.dispatchEvent(new Event("visibilitychange")),
+  );
 }
+
+// Playwright routes deliver headers and body together. Give the idle check
+// a real response stream and wait for the console to start reading its body.
+async function holdIdleDenial(page) {
+  const stream = await page.evaluateHandle(() => {
+    const { promise: reading, resolve } = Promise.withResolvers();
+    const original = window.fetch;
+    window.fetch = async (path, options) => {
+      if (path !== "/api/v1/me") return original(path, options);
+      window.fetch = original;
+      const body = new ReadableStream({ pull: resolve }, { highWaterMark: 0 });
+      return new Response(body, { status: 401 });
+    };
+    return { reading };
+  });
+  await page.clock.fastForward(61000);
+  await stream.evaluate(async ({ reading }) => {
+    await reading;
+  });
+  return async () => {
+    await stream.evaluate(async ({ reading }) => {
+      const controller = await reading;
+      controller.enqueue(new TextEncoder().encode("{}"));
+      controller.close();
+    });
+    await stream.dispose();
+  };
+}
+
 async function fits(page) {
   expect(
     await page.evaluate(
@@ -31,6 +62,9 @@ test(scenario, async ({ page, browser }) => {
   await expect(page.getByText("No cases yet")).toBeVisible();
   await fits(page);
   if (scenario === "duplicate") {
+    await button(page, "New case").press("Enter");
+    await page.keyboard.press("Escape");
+    await expect(button(page, "New case")).toBeFocused();
     await page.getByLabel("Search cases").fill("test");
     await expect(page).toHaveURL(/q=test/);
     await page.getByLabel("Search cases").clear();
@@ -50,8 +84,14 @@ test(scenario, async ({ page, browser }) => {
   await page
     .getByLabel("Customer request")
     .fill("Two CAD 29.00 charges on my account");
+  const creation = page.waitForRequest(
+    (req) => req.method() === "POST" && req.url().endsWith("/cases"),
+  );
   await button(page, "Create case").click();
-  await button(page, "Investigate").click();
+  const enqueue = page.waitForResponse(
+    (res) => res.url().endsWith("/runs") && res.status() === 202,
+  );
+  await button(page, "Investigate").press("Enter");
   await expect(page.getByText("Investigating", { exact: true })).toBeVisible();
   const detail = page.url();
   const api = url + "/api/v1";
@@ -63,13 +103,28 @@ test(scenario, async ({ page, browser }) => {
     ).json();
   const id = detail.split("/").pop();
   const before = await get("/cases/" + id);
+  expect(before.latest_run_id).toBeTruthy();
+  expect(before.latest_run_id).toBe((await (await enqueue).json()).id);
+  await expect
+    .poll(async () => (await get("/cases/" + id)).latest_run_state)
+    .toBe("running");
   await page.reload();
+  await expect(page.getByRole("heading", { name: "Running" })).toBeVisible();
+  expect((await get("/cases/" + id)).latest_run_id).toBe(before.latest_run_id);
+  writeFileSync(process.env.RELEASE_SIGNAL, "", { flag: "wx" });
   await expect(page.getByText("Completed", { exact: true })).toBeVisible({
     timeout: 18000,
   });
   const after = await get("/cases/" + id);
   expect(after.latest_run_id).toBe(before.latest_run_id);
   expect(await get("/refunds")).toHaveLength(0);
+  await expect(page.locator(".comparison")).toContainText(
+    scenario === "separate" ? "2 different invoices" : "Same invoice",
+  );
+  await expect(page.locator(".comparison")).toContainText(
+    "Same payment method",
+  );
+  await expect(page.getByText("Invoice total", { exact: true })).toHaveCount(2);
   await fits(page);
   if (scenario === "duplicate" && !process.env.CI) {
     await page.screenshot({ path: "preview/case.png", fullPage: true });
@@ -85,6 +140,14 @@ test(scenario, async ({ page, browser }) => {
     expect(await get("/proposals")).toHaveLength(0);
     await page.goBack();
     await expect(page.getByText("Case queue")).toBeVisible();
+    await page.getByLabel("Search cases").fill("charges");
+    await page.getByLabel("Case state").selectOption("resolved");
+    const filtered = page.url();
+    await page.locator("a.row").click();
+    await page.getByRole("link", { name: "Case queue" }).click();
+    await expect(page).toHaveURL(filtered);
+    await expect(page.getByLabel("Search cases")).toHaveValue("charges");
+    await expect(page.getByLabel("Case state")).toHaveValue("resolved");
     await page.route("**/api/v1/me", (route) =>
       route.fulfill({ status: 401, json: {} }),
     );
@@ -126,14 +189,69 @@ test(scenario, async ({ page, browser }) => {
   async function reinvestigate() {
     await page.reload();
     await button(page, "Investigate").click();
-    await expect(page.getByText("Pending", { exact: true })).toBeVisible({ timeout: 18000 });
+    await expect(page.getByText("Pending", { exact: true })).toBeVisible({
+      timeout: 18000,
+    });
     const next = await get("/cases/" + id);
     expect(next.latest_run_id).not.toBe(before.latest_run_id);
     expect(next.proposal_id).toBeTruthy();
     expect(next.proposal_id).not.toBe(proposal);
     return get("/proposals/" + next.proposal_id);
   }
-  if (scenario === "replacement") {
+  async function verifyCommitted(receipt) {
+    const events = (await get("/cases/" + id + "/events")).items.filter(
+      (e) => e.action === "proposal_approved",
+    );
+    expect(events).toHaveLength(1);
+    expect(events[0]).toMatchObject({
+      actor_id: "local-demo:reviewer",
+      actor_type: "human",
+      target_id: proposal,
+      outcome: "committed",
+    });
+    expect(receipt).toMatchObject({
+      proposal_id: proposal,
+      payment_id: original.payment_id,
+    });
+    expect(await get("/refunds")).toEqual([receipt]);
+  }
+  if (scenario === "race") {
+    const other = await reviewer();
+    const responses = await Promise.all(
+      [r, other].map(async (view) => {
+        await button(view, "Approve").press("Enter");
+        const response = view.waitForResponse(endpoint);
+        await button(view, "Confirm approve").press("Enter");
+        return response;
+      }),
+    );
+    expect(responses.map((x) => x.status()).sort()).toEqual([200, 409]);
+    for (const view of [r, other]) {
+      await expect(view.locator(".receipt")).toContainText("CAD 29.00");
+      await expect(button(view, "Approve")).toHaveCount(0);
+    }
+    await verifyCommitted(
+      await responses.find((x) => x.status() === 200).json(),
+    );
+    await other.close();
+  } else if (scenario === "lost") {
+    let dropped;
+    await r.route(endpoint, async (route) => {
+      const response = await route.fetch();
+      expect(response.status()).toBe(200);
+      dropped = await response.json();
+      await route.abort("failed");
+    });
+    await button(r, "Approve").click();
+    await button(r, "Confirm approve").dblclick();
+    await expect(r.locator(".receipt")).toContainText("CAD 29.00");
+    expect(submitted).toHaveLength(1);
+    expect((await get(proposalPath)).refund).toEqual(dropped);
+    await r.reload();
+    await r.locator(".receipt button").first().click();
+    await expect(r.locator(".receipt")).toContainText(dropped.id);
+    await verifyCommitted(dropped);
+  } else if (scenario === "replacement") {
     await r.goto(detail);
     await button(r, "Approve").click();
     await expect(r.getByRole("dialog")).toContainText("CAD 29.00");
@@ -146,6 +264,7 @@ test(scenario, async ({ page, browser }) => {
     const next = await reinvestigate();
     expect(next.amount_cents).toBe(4900);
     await refreshVisible(r);
+    await expect(r.locator("#decision-result")).toBeFocused();
     await expect(r.locator(".decision h3")).toHaveText("CAD 49.00");
     await expect(r.getByRole("dialog")).toHaveCount(0);
     expect(submitted).toEqual([]);
@@ -156,12 +275,20 @@ test(scenario, async ({ page, browser }) => {
     const response = r.waitForResponse(nextEndpoint);
     await button(r, "Confirm approve").click();
     const receipt = await (await response).json();
-    expect(submitted).toEqual([{ url: nextEndpoint, body: { expected_version: next.version } }]);
+    expect(submitted).toEqual([
+      { url: nextEndpoint, body: { expected_version: next.version } },
+    ]);
     expect(receipt).toMatchObject({
-      proposal_id: next.id, payment_id: next.payment_id, amount_cents: 4900, currency: "CAD",
+      proposal_id: next.id,
+      payment_id: next.payment_id,
+      amount_cents: 4900,
+      currency: "CAD",
     });
     expect(await get("/refunds")).toEqual([receipt]);
-    expect(await get(proposalPath)).toMatchObject({ status: "rejected", refund: null });
+    expect(await get(proposalPath)).toMatchObject({
+      status: "rejected",
+      refund: null,
+    });
     expect((await get("/proposals/" + next.id)).refund).toEqual(receipt);
     await rival.close();
   } else if (scenario === "stale") {
@@ -172,11 +299,16 @@ test(scenario, async ({ page, browser }) => {
     const conflict = r.waitForResponse(endpoint);
     await button(r, "Confirm approve").click();
     expect((await conflict).status()).toBe(409);
-    expect(submitted).toEqual([{ url: endpoint, body: { expected_version: original.version } }]);
+    expect(submitted).toEqual([
+      { url: endpoint, body: { expected_version: original.version } },
+    ]);
     const stale = await get(proposalPath);
     expect(stale).toMatchObject({
-      status: "pending", version: original.version, evidence_version: original.evidence_version,
-      stale_reason: "proposal_stale", refund: null,
+      status: "pending",
+      version: original.version,
+      evidence_version: original.evidence_version,
+      stale_reason: "proposal_stale",
+      refund: null,
     });
     async function blocked(view) {
       await expect(view.getByText(/Approval blocked:/)).toBeVisible();
@@ -195,15 +327,69 @@ test(scenario, async ({ page, browser }) => {
     await button(r, "Invalidate").click();
     await button(r, "Confirm invalidate").click();
     await expect(r.getByText("Invalidated", { exact: true })).toBeVisible();
-    expect(await get(proposalPath)).toMatchObject({ status: "invalidated", decision_reason: "proposal_stale" });
+    expect(await get(proposalPath)).toMatchObject({
+      status: "invalidated",
+      decision_reason: "proposal_stale",
+    });
     const fresh = await reinvestigate();
     expect(fresh.evidence_version).toBe(stale.current_evidence_version);
     expect(await get("/refunds")).toEqual([]);
   } else if (scenario === "reject") {
+    const headers = { "X-Demo-Persona": "analyst" };
+    const sibling = (
+      await (
+        await page.request.post(api + "/cases", {
+          headers,
+          data: (await creation).postDataJSON(),
+        })
+      ).json()
+    ).id;
+    expect(
+      (
+        await page.request.post(api + "/cases/" + sibling + "/runs", {
+          headers,
+          data: {},
+        })
+      ).status(),
+    ).toBe(202);
+    await expect
+      .poll(async () => (await get(proposalPath)).case_ids.sort(), {
+        timeout: 18000,
+      })
+      .toEqual([id, sibling].sort());
+    await page.getByRole("link", { name: "Activity", exact: true }).click();
+    await page.getByLabel("Search cases").fill("29.00 charges");
+    await page.getByLabel("Case state").selectOption("awaiting_review");
+    const activity = page.url();
+    const target = (which) =>
+      activity.replace("#activity", "#activity/" + which);
+    await page.locator('a.row[href*="' + id + '"]').click();
+    await expect(page).toHaveURL(target(id));
+    const siblingLink = page.locator(".decision a");
+    await siblingLink.click();
+    await expect(page).toHaveURL(target(sibling));
+    await page.reload();
+    await expect(siblingLink).toHaveAttribute("href", new URL(target(id)).hash);
+    await page.goBack();
+    await expect(page).toHaveURL(target(id));
+    await page.goForward();
+    await expect(page).toHaveURL(target(sibling));
+    await siblingLink.click();
+    await expect(page).toHaveURL(target(id));
+    await page.getByRole("link", { name: "Case activity" }).click();
+    await expect(page).toHaveURL(activity);
     await button(r, "Reject").click();
     await r.getByLabel("Reason").selectOption("not_a_duplicate");
-    await button(r, "Confirm reject").click();
+    await r.keyboard.press("Tab");
+    await expect(button(r, "Cancel")).toBeFocused();
+    await r.keyboard.press("Tab");
+    await expect(button(r, "Confirm reject")).toBeFocused();
+    await r.keyboard.press("Enter");
+    await expect(r.locator("#decision-result")).toBeFocused();
     await expect(r.getByText("Rejected", { exact: true })).toBeVisible();
+    await r.reload();
+    await expect(r.getByText("Not a duplicate", { exact: true })).toBeVisible();
+    expect((await get(proposalPath)).decision_reason).toBe("not_a_duplicate");
     expect(await get("/refunds")).toHaveLength(0);
   } else {
     const rival = await reviewer();
@@ -220,20 +406,27 @@ test(scenario, async ({ page, browser }) => {
       "Approve simulated refund of CAD 29.00?",
     );
     await button(r, "Cancel").click();
+    await expect(button(r, "Approve")).toBeFocused();
     await button(r, "Approve").click();
     const sent = r.waitForResponse(endpoint);
     await button(r, "Confirm approve").click();
     const approved = await sent;
     const req = approved.request();
     const receipt = await approved.json();
-    expect(submitted).toEqual([{ url: endpoint, body: { expected_version: original.version } }]);
+    expect(submitted).toEqual([
+      { url: endpoint, body: { expected_version: original.version } },
+    ]);
     expect(receipt).toMatchObject({
-      proposal_id: proposal, payment_id: original.payment_id, amount_cents: 2900, currency: "CAD",
+      proposal_id: proposal,
+      payment_id: original.payment_id,
+      amount_cents: 2900,
+      currency: "CAD",
     });
     await expect(r.getByText("Simulated refund receipt")).toBeVisible();
     await refreshVisible(rival);
     await expect(rival.getByText("Simulated refund receipt")).toBeVisible();
     await expect(rival.getByRole("dialog")).toHaveCount(0);
+    await expect(rival.locator("#decision-result")).toBeFocused();
     await expect(button(rival, "Approve")).toHaveCount(0);
     expect(rivalPosts).toEqual([]);
     const conflict = staleTab.waitForResponse(endpoint);
@@ -247,7 +440,9 @@ test(scenario, async ({ page, browser }) => {
     async function checkReceipt(view) {
       await expect(view.locator(".receipt")).toContainText("CAD 29.00");
       await expect(view.locator("h3")).toHaveText("CAD 29.00");
-      await expect(view.getByText("Current payment", { exact: true })).toBeVisible();
+      await expect(
+        view.getByText("Current payment", { exact: true }),
+      ).toBeVisible();
       await expect(view.getByText("USD 49.00", { exact: true })).toBeVisible();
       await view.locator(".receipt").getByTitle("Expand reference").click();
       await expect(view.locator(".receipt")).toContainText(receipt.id);
@@ -258,7 +453,9 @@ test(scenario, async ({ page, browser }) => {
     for (const view of [r, rival]) {
       if (view === rival)
         await rival.getByLabel("Demo persona").selectOption("auditor");
-      await expect(view.getByRole("heading", { name: "Proposal history" })).toBeVisible();
+      await expect(
+        view.getByRole("heading", { name: "Proposal history" }),
+      ).toBeVisible();
       const row = view.locator(`a.list[href$="/${proposal}"]`);
       await expect(row).toContainText("CAD 29.00");
       await expect(row).not.toContainText("USD 49.00");
@@ -279,4 +476,510 @@ test(scenario, async ({ page, browser }) => {
     await rival.close();
   }
   await r.close();
+  if (scenario === "duplicate") {
+    // Synthetic shared-session boundary. No real cookies or provider.
+    const shared = await browser.newPage();
+    let actor = "first",
+      denied = 0,
+      logout = 403,
+      posts = 0,
+      hold,
+      delay = false;
+    let caseRequests = 0;
+    const fixture = {
+      ...original,
+      status: "pending",
+      case_ids: [id],
+      review_actions: ["approve"],
+    };
+    const pay = after.evidence.find((x) => x.id === original.payment_id);
+    const evidence = [
+      ...after.evidence.map((payment, index) => ({
+        ...payment,
+        captured_at: "2026-12-18T12:00:0" + index + "Z",
+      })),
+      {
+        ...pay,
+        id: "other",
+        invoice_id: "other",
+        method_group: 7,
+        invoice_amount_cents: null,
+      },
+      { ...pay, id: "foreign", currency: "USD" },
+    ];
+    await shared.route("**/api/v1/console-config", (route) =>
+      route.fulfill({ json: { demo: false } }),
+    );
+    await shared.route("**/api/v1/me", async (route) => {
+      if (hold) await hold;
+      if (delay) return;
+      return route.fulfill(
+        denied
+          ? { status: denied, json: { reason: "membership_required" } }
+          : {
+              json: {
+                actor_id: actor,
+                workspace: actor,
+                role: "reviewer",
+                csrf_token: "test-only",
+              },
+            },
+      );
+    });
+    await shared.route(api + proposalPath, (route) =>
+      route.fulfill({ json: fixture }),
+    );
+    await shared.route(api + "/cases/" + id, (route) => {
+      caseRequests++;
+      return route.fulfill({ json: { evidence } });
+    });
+    await shared.route(endpoint, (route) =>
+      route.fulfill({
+        status: 403,
+        json: { reason: "capability_denied", detail: "Action denied" },
+      }),
+    );
+    await shared.route("**/auth/logout", (route) => {
+      expect(route.request().headers()["x-csrf-token"]).toBe("test-only");
+      posts++;
+      if (logout === 204) {
+        denied = 401;
+        return route.fulfill({ status: 204 });
+      }
+      return route.fulfill({
+        status: logout,
+        json: { reason: "csrf_required" },
+      });
+    });
+    const open = () => button(shared, "Approve").click();
+    const reviewURL = url + "/console/#review/" + proposal;
+    fixture.case_ids = [];
+    fixture.review_actions = ["approve", "reject"];
+    await shared.goto(reviewURL);
+    await expect(shared.getByText(/Approval unavailable/)).toBeVisible();
+    await expect(button(shared, "Approve")).toHaveCount(0);
+    await expect(button(shared, "Reject")).toBeEnabled();
+    fixture.case_ids = [id];
+    fixture.stale_reason = "proposal_stale";
+    fixture.review_actions = ["reject", "invalidate"];
+    await shared.route(
+      api + "/cases/" + id,
+      (route) =>
+        route.fulfill({
+          status: 503,
+          json: { detail: "Temporary evidence outage" },
+        }),
+      { times: 1 },
+    );
+    await shared.reload();
+    await expect(shared.getByRole("alert")).toContainText(
+      "Temporary evidence outage",
+    );
+    await expect(button(shared, "Retry evidence")).toBeVisible();
+    await expect(button(shared, "Approve")).toHaveCount(0);
+    await expect(button(shared, "Reject")).toBeEnabled();
+    await expect(button(shared, "Invalidate")).toBeEnabled();
+    fixture.stale_reason = null;
+    fixture.review_actions = ["approve", "reject"];
+    await shared.route(
+      api + "/cases/" + id,
+      (route) => route.fulfill({ json: { evidence: [] } }),
+      { times: 1 },
+    );
+    await shared.reload();
+    await expect(shared.getByText(/Approval unavailable/)).toBeVisible();
+    await expect(button(shared, "Approve")).toHaveCount(0);
+    await expect(shared.locator('a[href="#cases/' + id + '"]')).toBeVisible();
+    await shared.reload();
+    await expect(shared.getByText(/2 matching captures/)).toBeVisible();
+    await expect(shared.getByText(/Different currencies/)).toBeVisible();
+    await expect(shared.locator(".comparison")).toContainText(
+      "2 different payment methods",
+    );
+    await expect(shared.getByText("Not recorded")).toBeVisible();
+    const times = await shared
+      .locator(".evidence dt")
+      .filter({ hasText: "Captured" })
+      .evaluateAll((nodes) =>
+        nodes.map((n) => n.nextElementSibling.textContent),
+      );
+    expect(times[0]).toBeTruthy();
+    expect(times[0]).not.toBe(times[1]);
+    await open();
+    await button(shared, "Confirm approve").click();
+    await expect(shared.getByRole("alert")).toContainText("Action denied");
+    await open();
+    let release;
+    hold = new Promise((resolve) => (release = resolve));
+    await refreshVisible(shared);
+    await expect(shared.getByText("Checking access…")).toBeVisible();
+    await expect(shared.locator(".evidence,dialog")).toHaveCount(0);
+    release();
+    hold = null;
+    await expect(button(shared, "Approve")).toBeVisible();
+    await expect(shared.getByRole("alert")).toHaveCount(0);
+    await open();
+    fixture.status = "approved";
+    fixture.refund = { id: proposal, amount_cents: 2900, currency: "CAD" };
+    await refreshVisible(shared);
+    await expect(shared.locator(".receipt")).toBeVisible();
+    await expect(shared.locator("#decision-result")).toBeFocused();
+    fixture.status = "pending";
+    fixture.refund = null;
+    await shared.reload();
+    await open();
+    fixture.amount_cents = 4900;
+    const replacement = "99999999-9999-4999-8999-999999999999";
+    fixture.id = replacement;
+    await refreshVisible(shared);
+    await expect(shared.locator("#decision-result")).toHaveAccessibleName(
+      /49.00/,
+    );
+    await expect(shared.locator("#decision-result")).toBeFocused();
+    await expect(shared.getByRole("dialog")).toHaveCount(0);
+    expect(fixture.id).toBe(replacement);
+    fixture.amount_cents = 2900;
+    fixture.id = proposal;
+    await shared.reload();
+    await expect(button(shared, "Approve")).toBeVisible();
+    let finish;
+    const pending = new Promise((resolve) => (finish = resolve));
+    await shared.route(
+      endpoint,
+      async (route) => {
+        await pending;
+        await route.fulfill({
+          status: 403,
+          json: { reason: "capability_denied", detail: "Old review" },
+        });
+      },
+      { times: 1 },
+    );
+    await open();
+    const sent = shared.waitForRequest(endpoint);
+    await button(shared, "Confirm approve").click();
+    await sent;
+    // A pending modal blocks clicks, but the address bar can still navigate.
+    await shared.goto(url + "/console/#evaluations");
+    await expect(
+      shared.getByText("Evaluation reports unavailable"),
+    ).toBeVisible();
+    const response = shared.waitForResponse(endpoint);
+    finish();
+    await response;
+    actor = "alternate";
+    await refreshVisible(shared);
+    await expect(shared.locator("aside b")).toHaveText(actor);
+    await shared.goBack();
+    await expect(button(shared, "Approve")).toBeVisible();
+    await expect(shared.getByRole("alert")).toHaveCount(0);
+    // Hold an old screen request until logout has failed.
+    async function staleCheck() {
+      let release;
+      const held = new Promise((resolve) => (release = resolve));
+      await shared.route(
+        api + "/me",
+        async (route) => {
+          await held;
+          try {
+            await route.fulfill({ status: 401, json: {} });
+          } catch {
+            return;
+          }
+        },
+        { times: 1 },
+      );
+      const started = shared.waitForRequest(api + "/me");
+      await button(shared, "Refresh").click();
+      await started;
+      const failed = shared.waitForEvent("requestfailed", {
+        predicate: (request) => request.url() === api + "/me",
+      });
+      return async () => {
+        const done = shared.waitForResponse(
+          (r) => r.url() === api + "/me" && r.status() === 401,
+        );
+        release();
+        await Promise.race([done.then((response) => response.finished()), failed]);
+      };
+    }
+    const releaseLate = await staleCheck();
+    await button(shared, "Sign out").click();
+    await expect(shared.getByRole("alert")).toContainText(
+      "Sign-out was not confirmed",
+    );
+    await expect(shared.locator(".evidence")).toHaveCount(0);
+    await releaseLate();
+    await expect(button(shared, "Retry sign out")).toBeVisible();
+    logout = 503;
+    await button(shared, "Retry sign out").click();
+    await expect(button(shared, "Retry sign out")).toBeVisible();
+    actor = "second";
+    await button(shared, "Retry sign out").click();
+    await expect(shared.getByRole("alert")).toContainText("Account changed");
+    expect(posts).toBe(2);
+    await shared.reload();
+    await open();
+    denied = 403;
+    await refreshVisible(shared);
+    await expect(button(shared, "End original session")).toBeVisible();
+    logout = 204;
+    await button(shared, "End original session").click();
+    await expect(button(shared, "Sign in")).toBeVisible();
+    await expect(shared.locator(".evidence,dialog")).toHaveCount(0);
+    denied = 0;
+    await shared.reload();
+    await open();
+    delay = true;
+    await refreshVisible(shared);
+    await expect(shared.getByRole("alert")).toContainText(
+      "Access could not be verified",
+      { timeout: 12000 },
+    );
+    delay = false;
+    await button(shared, "Retry").click();
+    await open();
+    denied = 401;
+    await refreshVisible(shared);
+    await expect(button(shared, "Sign in")).toBeVisible();
+    denied = 0;
+    await shared.reload();
+    logout = 403;
+    await button(shared, "Sign out").click();
+    await expect(button(shared, "Retry sign out")).toBeVisible();
+    logout = 204;
+    await button(shared, "Retry sign out").click();
+    await expect(button(shared, "Sign in")).toBeVisible();
+    expect(posts).toBe(5);
+    denied = 0;
+    await shared.reload();
+    await expect(button(shared, "Approve")).toBeVisible();
+    denied = 403;
+    await button(shared, "Sign out").click();
+    await expect(button(shared, "End original session")).toBeVisible();
+    expect(posts).toBe(5);
+    logout = 503;
+    await button(shared, "End original session").click();
+    await expect(button(shared, "Retry sign out")).toBeVisible();
+    logout = 204;
+    await button(shared, "Retry sign out").click();
+    await expect(button(shared, "Sign in")).toBeVisible();
+    expect(posts).toBe(7);
+    denied = 0;
+    await shared.reload();
+    await expect(button(shared, "Approve")).toBeVisible();
+    const releaseEarly = await staleCheck();
+    await releaseEarly();
+    await expect(button(shared, "Sign in")).toBeVisible();
+    // The obsolete denial may also arrive before the logout response.
+    denied = 0;
+    await shared.reload();
+    await expect(button(shared, "Approve")).toBeVisible();
+    const releaseDuring = await staleCheck();
+    let finishLogout;
+    const paused = new Promise((resolve) => (finishLogout = resolve));
+    await shared.route(
+      "**/auth/logout",
+      async (route) => {
+        await paused;
+        await route.fulfill({ status: 403, json: { reason: "csrf_required" } });
+      },
+      { times: 1 },
+    );
+    const posted = shared.waitForRequest("**/auth/logout");
+    await button(shared, "Sign out").click();
+    await posted;
+    await releaseDuring();
+    await expect(shared.getByRole("status")).toContainText("Signing out");
+    finishLogout();
+    await expect(button(shared, "Retry sign out")).toBeVisible();
+    logout = 403;
+    await shared.reload();
+    await expect(button(shared, "Approve")).toBeVisible();
+    let releaseProposal;
+    const heldProposal = new Promise((resolve) => (releaseProposal = resolve));
+    await shared.route(
+      api + proposalPath,
+      async (route) => {
+        await heldProposal;
+        try {
+          await route.fulfill({ json: fixture });
+        } catch {
+          return;
+        }
+      },
+      { times: 1 },
+    );
+    const proposalStarted = shared.waitForRequest(api + proposalPath);
+    await button(shared, "Refresh").click();
+    await proposalStarted;
+    const beforeStaleEvidence = caseRequests;
+    const proposalFailed = shared.waitForEvent("requestfailed", {
+      predicate: (request) => request.url() === api + proposalPath,
+    });
+    await button(shared, "Sign out").click();
+    await expect(button(shared, "Retry sign out")).toBeVisible();
+    releaseProposal();
+    await Promise.race([
+      shared.waitForResponse(api + proposalPath),
+      proposalFailed,
+    ]);
+    await expect(button(shared, "Retry sign out")).toBeVisible();
+    expect(caseRequests).toBe(beforeStaleEvidence);
+    expect(posts).toBe(8);
+
+    // Drive the actual idle interval without sleeping for a minute.
+    await shared.clock.install();
+    await shared.reload();
+    await open();
+    await shared.keyboard.press("Escape");
+    await expect(button(shared, "Approve")).toBeVisible();
+
+    let releaseOldIdentity;
+    const oldIdentity = new Promise(
+      (resolve) => (releaseOldIdentity = resolve),
+    );
+    await shared.route(
+      api + "/me",
+      async (route) => {
+        await oldIdentity;
+        await route.fulfill({
+          json: {
+            actor_id: actor,
+            workspace: actor,
+            role: "reviewer",
+            csrf_token: "test-only",
+          },
+        });
+      },
+      { times: 1 },
+    );
+    const oldIdentityStarted = shared.waitForRequest(api + "/me");
+    await shared.clock.fastForward(61000);
+    await oldIdentityStarted;
+    await button(shared, "Refresh").click();
+    await expect(button(shared, "Approve")).toBeVisible();
+    const oldIdentityFinished = shared.waitForResponse(api + "/me");
+    releaseOldIdentity();
+    await oldIdentityFinished;
+    await expect(button(shared, "Approve")).toBeVisible();
+    await expect(
+      shared.getByText("Access could not be verified."),
+    ).toHaveCount(0);
+
+    const finishDenial = await holdIdleDenial(shared);
+    const refreshedEvidence = shared.waitForResponse(api + "/cases/" + id);
+    await button(shared, "Refresh").click();
+    await refreshedEvidence;
+    await expect(button(shared, "Approve")).toBeVisible();
+    await finishDenial();
+    await open();
+    await expect(button(shared, "Confirm approve")).toBeVisible();
+    await shared.keyboard.press("Escape");
+    await expect(button(shared, "Approve")).toBeFocused();
+
+    let releaseActiveProposal;
+    const activeProposal = new Promise(
+      (resolve) => (releaseActiveProposal = resolve),
+    );
+    await shared.route(
+      api + proposalPath,
+      async (route) => {
+        await activeProposal;
+        await route.fulfill({ json: fixture });
+      },
+      { times: 1 },
+    );
+    const activeProposalStarted = shared.waitForRequest(api + proposalPath);
+    await button(shared, "Refresh").click();
+    await activeProposalStarted;
+    const evidenceBeforeIdle = caseRequests;
+    await shared.clock.fastForward(61000);
+    const activeProposalFinished = shared.waitForResponse(api + proposalPath);
+    releaseActiveProposal();
+    await activeProposalFinished;
+    await expect(button(shared, "Approve")).toBeVisible();
+    expect(caseRequests).toBe(evidenceBeforeIdle + 1);
+
+    const pollingRun =
+      "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
+    let pollingRequests = 0;
+    let releasePolling;
+    const pollingHeld = new Promise(
+      (resolve) => (releasePolling = resolve),
+    );
+    let pollingSecondStarted;
+    const pollingSecond = new Promise(
+      (resolve) => (pollingSecondStarted = resolve),
+    );
+    let pollingThirdStarted;
+    const pollingThird = new Promise(
+      (resolve) => (pollingThirdStarted = resolve),
+    );
+    await shared.route(api + "/cases/" + id, async (route) => {
+      pollingRequests++;
+      if (pollingRequests === 2) {
+        pollingSecondStarted();
+        await pollingHeld;
+      }
+      if (pollingRequests === 3) pollingThirdStarted();
+      await route.fulfill({
+        json: {
+          id,
+          customer_alias: "Synthetic",
+          request: "Two charges",
+          state: "investigating",
+          latest_run_state: "running",
+          latest_run_id: pollingRun,
+          proposal_id: null,
+          blocking_proposal_id: null,
+          stale_reason: null,
+          decision_reason: null,
+          created_at: "2026-12-18T15:00:00Z",
+          updated_at: "2026-12-18T15:30:00Z",
+          evidence,
+          can_investigate: false,
+        },
+      });
+    });
+    await shared.route(api + "/runs/" + pollingRun, (route) =>
+      route.fulfill({
+        json: {
+          id: pollingRun,
+          state: "running",
+          decision: null,
+          decision_reason: null,
+          error_code: null,
+          events: [],
+        },
+      }),
+    );
+    await shared.route(api + "/cases/" + id + "/events?*", (route) =>
+      route.fulfill({ json: { items: [], next_cursor: null } }),
+    );
+    await shared.evaluate((caseId) => {
+      location.hash = "cases/" + caseId;
+    }, id);
+    await expect(shared.locator(".investigation")).toBeVisible();
+    await shared.clock.fastForward(800);
+    await pollingSecond;
+    await shared.clock.fastForward(61000);
+    releasePolling();
+    await shared.clock.fastForward(2000);
+    await pollingThird;
+    expect(pollingRequests).toBeGreaterThanOrEqual(3);
+
+    denied = 403;
+    await shared.clock.fastForward(61000);
+    await expect(button(shared, "End original session")).toBeVisible();
+    await expect(shared.locator(".evidence,dialog")).toHaveCount(0);
+    await shared.reload();
+    await expect(
+      shared.getByText(/Workspace access denied/),
+    ).toBeVisible();
+    await expect(button(shared, "Retry")).toBeVisible();
+    await expect(button(shared, "Sign in")).toBeVisible();
+    await expect(button(shared, "End original session")).toHaveCount(0);
+    await shared.close();
+  }
 });

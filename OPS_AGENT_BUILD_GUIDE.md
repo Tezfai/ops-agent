@@ -255,8 +255,25 @@ approval. Show the immutable receipt, not current payment money, in approved
 history. Test replacement, rival decisions, stale evidence and corrections
 against local PostgreSQL. Backend verification must run every allowlisted
 module without inherited pytest options, deselection or skips.
-Feature 6 stays partial pending 6b (session handling, keyboard focus, browser
-coverage, evidence clarity and queue context). See the
+**Feature 6b (console review).** Recheck shared identity on refresh, report
+unconfirmed sign-out and recheck the account before a retry. Conceal shared
+content while restoring a tab. Ignore obsolete authentication errors.
+Order identity responses separately from session and data invalidation.
+Recheck ownership after reading the response body, including when decoding
+fails. Test by sending headers first and finishing the older body after a
+newer refresh. A current denial must still hide the workspace.
+Carry request ownership through each dependent proposal, case and pagination
+load, and abort abandoned screen work locally. Allow logout after membership
+revocation only with the original session binding, and provide a safe sign-in
+path after reload.
+Keep notices within the active screen. Withhold console approval without
+target evidence, while retaining separately authorized review actions during
+an evidence outage. Keep backend eligibility authoritative.
+Return focus to the opener or updated decision and retain queue filters.
+Compare equal captures by invoice and method. Exercise active reload, lost
+responses and overlapping approvals with the isolated browser harness.
+Review nullable API fields and model attribution before provider integration.
+See the
 [resume checkpoint](docs/implementation-status.md) before provider work.
 
 Design for an analyst working through a queue, not a visitor reading a marketing page. Open directly to cases. Put the environment and “Synthetic data · simulated refunds” in a persistent header. Show the active actor and model source. Use restrained neutrals, one accent, readable type, tabular numbers and distinct text labels for status. Never rely on color alone. Avoid decorative dashboards, invented trends, oversized hero text and fake activity.

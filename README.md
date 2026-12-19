@@ -64,10 +64,22 @@ requests to the loopback API. Use the built same-origin app for shared mode.
 
 Run `./scripts/dev.ps1 browser` on Windows with Edge installed for TypeScript,
 Vite and Playwright. The harness uses temporary schemas, a temporary HTTP
-server and the real worker with a delayed scripted model. CI installs Chromium
-on Linux. Neither browser path needs a hosted provider. Local test screenshots
-are ignored under web/preview. The evaluation report catalog is deferred to
-Feature 8.
+server and the real worker with a scripted model that waits for the reload
+check. Seven browser scenarios include overlapping approvals, a lost approval
+response, keyboard focus and simulated shared-session changes. The harness
+also runs focused tests that delay JSON after the response headers arrive.
+Run just those tests without Docker or a browser using
+`npm.cmd --prefix web test -- response-body.spec.js --workers=1`.
+
+In shared mode, retry unconfirmed sign-out before leaving the device. After
+access revocation, choose End original session if offered. After a reload,
+sign in to the workspace again. Returning to a shared tab closes open
+confirmations and checks access again. If target evidence is missing, ask
+an analyst to investigate before approving. A temporary linked evidence
+outage withholds approval but preserves separately authorized rejection
+and invalidation. CI installs Chromium on Linux. Neither browser
+path needs a hosted provider. Local test screenshots are ignored under
+web/preview. The evaluation report catalog is deferred to Feature 8.
 
 ## Setup (Windows PowerShell)
 

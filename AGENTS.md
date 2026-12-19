@@ -25,13 +25,19 @@
   Never point it at a shared database or use paid inference in CI.
 - For console changes run `npm.cmd --prefix web ci` on a fresh checkout,
   then `./scripts/dev.ps1 browser` for type checks, build and Playwright.
-  Preserve separate analyst and reviewer sessions and verify one refund after reload.
+  Preserve separate analyst and reviewer sessions. Check for one refund
+  after reload, overlapping reviewer submissions and a lost response.
+  To isolate response timing without Docker or a browser, run
+  `npm.cmd --prefix web test -- response-body.spec.js --workers=1`.
 
 ## Handoff and local review workflow
 
 - Read the resume checkpoint in docs/implementation-status.md and the plan
   in OPS_AGENT_BUILD_GUIDE.md first. Work on one authorized feature at a time.
   Stop for owner review before starting the next one.
+- End every completed task with a copy-ready Copilot review prompt tailored
+  to the changes, checks and remaining risks. Request a read-only review
+  with file and line references, a verdict and no Git writes.
 - Keep the guide, README, status and local journal consistent with changes.
   Record verification, open risks and the next safe action in the checkpoint.
   The tracked docs must suffice for a handoff without the private journal.

@@ -1058,6 +1058,21 @@ def test_shared_rotation_csrf_logout_and_expiry(database, shared):
     assert expired.get("/refunds").status_code == 401
 
 
+def test_logout_after_revocation_is_bound_to_original_session(database, shared):
+    engine, _ = database
+    original, replacement = shared("r"), shared("r2")
+    token = original.headers["X-CSRF-Token"]
+    with Session(engine) as session, session.begin():
+        session.delete(session.get_one(Membership, (ISSUER, "r", "local-demo")))
+    denied = original.get("/api/v1/me")
+    assert denied.status_code == 403 and denied.json()["reason"] == "membership_required"
+    refused = replacement.post("/auth/logout", headers={"X-CSRF-Token": token})
+    assert refused.status_code == 403 and refused.json()["reason"] == "csrf_required"
+    assert replacement.get("/api/v1/me").status_code == 200
+    assert original.post("/auth/logout").status_code == 204
+    assert original.get("/api/v1/me").status_code == 401
+
+
 def test_shared_workspace_separation_and_revoked_receipt(database, shared):
     engine, _ = database
     analyst, reviewer, other = shared("a"), shared("r"), shared("other", "other")
@@ -1129,12 +1144,26 @@ def test_two_verified_reviewers_commit_one_refund(database, shared):
     barrier = Barrier(2)
 
     def decide(browser):
+        actor = browser.get("/api/v1/me").json()["actor_id"]
         barrier.wait(timeout=10)
-        return approve(browser, proposal["id"], key="two-reviewers").status_code
+        return actor, approve(browser, proposal["id"], key="two-reviewers")
 
     with ThreadPoolExecutor(max_workers=2) as pool:
-        assert sorted(pool.map(decide, reviewers)) == [200, 409]
-    assert len(review_rows(engine)) == refund_count(engine) == key_count(engine) == 1
+        results = list(pool.map(decide, reviewers))
+    assert len({actor for actor, _ in results}) == 2
+    assert sorted(response.status_code for _, response in results) == [200, 409]
+    winner, receipt = next((actor, response.json()) for actor, response in results if response.status_code == 200)
+    event, = review_rows(engine)
+    assert (event.actor_id, event.actor_type, event.action) == (winner, "human", "proposal_approved")
+    assert (event.target_type, str(event.target_id), event.outcome) == ("refund_proposal", proposal["id"], "committed")
+    assert event.details["refund_id"] == receipt["id"]
+    with Session(engine) as session:
+        refund = session.scalars(select(Refund)).one()
+        assert receipt == {"id": str(refund.id), "proposal_id": str(refund.proposal_id),
+                           "payment_id": str(refund.payment_id), "amount_cents": refund.amount_cents,
+                           "currency": refund.currency}
+    assert receipt["proposal_id"] == proposal["id"] and receipt["payment_id"] == proposal["payment_id"]
+    assert key_count(engine) == 1
 
 
 # Durable mock investigations. The shared fixtures above isolate every database effect.

@@ -15,23 +15,25 @@ Status labels: **verified** (tested in this checkout), **partial**, **missing**,
 - One feature at a time; stop after each feature for an explicit "continue".
 - `.env` is never read, printed or edited by the agent.
 
-## Resume checkpoint (2026-12-18, Feature 6a verified locally; Feature 6 partial)
+## Resume checkpoint (2026-12-19, Feature 6b delayed response bodies verified locally)
 
-**Stop for owner review. Do not start 6b or 7 without explicit approval.**
-Feature 6a addresses H1, H2, H3 and M1 only. Feature 6 and the earlier CI
-work share the checkout on main, base 7d5d57c. Inspect untracked files too.
-See [console setup](../README.md#operator-console), [API and walkthrough](investigations.md)
-and the latest verification entry below. No database migration beyond 0006.
-The owner controls Git. Verify hosted Actions after publication. Live shared
-identity, large queues and the Feature 8 evaluation catalog remain open.
+**Stop for owner review. Feature 7 is on hold.** Base dd5e86b on main.
+The owner controls staging, commits and pushes. No schema changes since 0006.
+See [console setup](../README.md#operator-console), [walkthrough](investigations.md)
+and the latest verification entry below. Feature 6a approval protections remain
+in scope for regression testing. Feature 6b covers shared session handling
+(M2), dialog focus (M3), browser recovery and contention (M4), payment
+comparisons (M5) and queue navigation (L1).
 
-Next safe action after an explicit "continue": Feature 6b, starting with M2
-(sign-out failures and refreshed identity). Also open: M3 dialog focus return,
-M4 deterministic active reload, true overlapping reviewer requests and
-remaining browser assertions, M5 invoice/method comparison and L1 queue
-filter/back navigation. L2 nullable contracts and model attribution must be
-addressed before provider integration. Defer L3 queue/polling optimization
-until measurements justify it. Feature 7 remains on hold.
+Next safe action is owner review of the 6b diff, including the new
+`web/response-body.spec.js` file. Headers and JSON can arrive separately.
+An older response must still belong to the current session, screen and
+identity check before it can affect the UI. See the latest verification
+entry for local results and open risks.
+Before provider integration, reconcile remaining nullable contracts and model
+attribution (L2) with explicit approval. Measure before optimizing large queues
+and polling (L3). Hosted Actions, live shared identity and the Feature 8
+evaluation catalog remain open.
 
 ### Historical backend CI checkpoint
 
@@ -328,7 +330,7 @@ together. Neither agent has an approval tool (`agent.py` TOOLS;
 | §8 Provider-neutral contract | partial | `Model` protocol (`agent.py:70`) with OpenAI and local adapters. Bounds 4 model calls / 4 tools per call (`agent.py:15-16`); scripted worker uses stricter two-turn, two-tool limits and 180 s deadline. |
 | §8 Loopback-only local endpoint | verified | `local_model.py:37-43`; `tests/test_local_model.py` passed. |
 | §8 Hosted calls explicitly enabled | missing | Hosted adapter runs whenever a key is configured; no `ALLOW_HOSTED_CALLS`. |
-| §9 Operator console (web/) | partial | Core paths and 6a verified locally. 6b review findings open; catalog deferred. |
+| §9 Operator console (web/) | partial | Core paths, 6a and 6b verified locally through the delayed-body fix. Owner review, hosted CI and the catalog remain open. |
 | §10 Identity / roles / OIDC | verified locally | Loopback personas and shared auth code + PKCE tested with fake provider transport. Live provider, TLS and browser not verified. |
 | §11 QLoRA diagnostic command | missing | `training/pilot.py`, `training/qlora.py` exist; no read-only diagnostic. |
 | §12 Test matrix | partial | See Baseline. |
@@ -423,7 +425,7 @@ SHA-256 computed during the audit (nothing regenerated):
 | 3b | Reject, invalidate, expected_version, approval Idempotency-Key, append-only audit, fail-closed legacy proposals, migration 0003 (M2, rest) | **verified** |
 | 4 | Identity and authorization: roles/capabilities, workspaces, local personas, shared mode fail-closed, legacy routes secured (M3) | **verified locally** — 132 tests passed; live IdP unverified |
 | 5 | Cases, durable runs, worker with leases, two-tool gateway, mock provider and recovery (M4) | **verified locally** (mock only, 43 investigation tests after follow-up; owner review pending) |
-| 6 | Operator UI in `web/` (M5), Playwright, frontend checks | partial: 6a verified locally; 6b and hosted CI pending |
+| 6 | Operator UI in `web/` (M5), Playwright, frontend checks | 6a and 6b locally verified, including response timing. Owner review and hosted CI pending. |
 | 7 | Provider integration hardening (M6) | not started |
 | 8 | Evaluation catalog and read-only QLoRA diagnostic (M7) | not started |
 | 9 | CI, container, recovery drills (M8) | Backend CI brought forward. Remaining work deferred. |
@@ -1160,3 +1162,179 @@ test files outside new lines (9 integration, 3 settings). Starlette HTTPX
 deprecation and Vite ignored Lucide directives remain warnings. Hosted Linux,
 clean installation, live OIDC/TLS, full accessibility and production load
 were not verified. No reserved evaluation, training, remote DB or paid calls.
+
+## 2026-12-18 — Feature 6b verified locally, awaiting owner review
+
+- web/api.ts and web/main.tsx recheck shared identity, handle access loss
+  and logout failures, restore dialog focus, retain queue filters and compare
+  invoice totals and method groups without exposing payment credentials.
+- scripts/browser_checks.py and web/console.spec.js hold the mock through
+  reload and synchronize two independent contexts using the same demo reviewer.
+  The first runs exposed an ambiguous Running locator and a wait that included
+  the denied analyst. Scoped the locator to the heading and wait to reviewers.
+  The race returned 200/409 with one approval event and one refund. Dropping
+  the response after success and double-clicking produced one POST and receipt.
+- Updated AGENTS.md, OPS_AGENT_BUILD_GUIDE.md, README.md,
+  docs/investigations.md and docs/implementation-status.md for handoff.
+- Reproduce with `./scripts/dev.ps1 verify` and `./scripts/dev.ps1 browser`.
+  184 backend tests passed in 166.14 s. Plain and mock scenarios each 3/3.
+  TypeScript and Vite passed. Reused that build for the corrected harness
+  rerun with CI=true, 7/7 Edge scenarios passed. Starlette HTTPX and Lucide
+  warnings remain. Shared identity responses were mocked. Live OIDC, hosted
+  Linux and load testing remain unverified. Prior Python diagnostics were
+  not reassessed. Review the diff before L2 or Feature 7. No Git writes.
+
+## 2026-12-18 — Codex follow-up to Copilot's 6b review
+
+Codex implemented the original 6b changes and these corrections on dd5e86b.
+- web/api.ts and web/main.tsx distinguish expiry, lost workspace access and
+  refused actions. Sign-out hides the workspace and checks identity before
+  posting. Shared tabs close dialogs on visibility changes. Codex chose an
+  eight-second timeout for identity/logout and a one-minute visible check.
+- Screen-local notices prevent late responses leaking across navigation.
+  Focus moves to the updated proposal after decisions or target changes.
+  Pending reviews show first-linked-case evidence when available, target
+  invoice matches and second-level timestamps. Current case references
+  preserve Activity filters. Eligibility and refund processing are unchanged.
+- web/console.spec.js checks populated shared sessions, changed accounts,
+  delayed denials, timeout, keyboard focus, mixed evidence, Activity return,
+  original enqueue ID, lost-response receipt identity and audit count.
+  The delayed navigation test timed out attempting to click behind a modal.
+  It now navigates by URL while the request is outstanding.
+- Updated README.md, OPS_AGENT_BUILD_GUIDE.md, docs/investigations.md,
+  docs/implementation-status.md and the ignored CODEX-JOURNAL.md.
+- Reproduce with ./scripts/dev.ps1 verify and ./scripts/dev.ps1 browser.
+  Backend 184 passed in 178.50s, plain and mock scenarios 3/3 each.
+  TypeScript and Vite passed. After the navigation test correction the
+  isolated browser harness reused that build and passed 7/7 in Edge.
+  Existing Starlette and Lucide warnings remain. Identity responses were
+  simulated. Live OIDC, hosted Linux, screen readers and the full idle
+  interval were not tested. Re-review before L2 or Feature 7. No Git writes.
+
+## 2026-12-18 — Codex second 6b correction pass
+
+- web/api.ts and web/main.tsx ignore stale authentication side effects
+  before clearing credentials. The console retains the original session
+  binding for explicit logout after revocation. Shared-tab return restores
+  focus to the refreshed decision only on the same verified route.
+- Missing target evidence hides approval while keeping other permitted
+  actions. Ask an analyst to investigate. Sibling case links retain the
+  originating queue and query. No backend policy or migration changes.
+- tests/test_integration.py checks post-revocation logout and replacement
+  session rejection. Two distinct fake-provider reviewers produced 200/409,
+  one approval event for the winning actor and proposal, one idempotency
+  record and one ledger entry matching the full successful receipt.
+- web/console.spec.js exercises stale and current 401s, revoked access,
+  focus after rival approval and replacement, absent evidence and real
+  reused cases with reload, Back and Forward. The browser race uses the
+  same demo reviewer. Race and lost-response tests now match event actor
+  and target plus the complete receipt. Earlier checks counted events only.
+- Updated OPS_AGENT_BUILD_GUIDE.md, README.md, docs/investigations.md,
+  docs/implementation-status.md and the ignored CODEX-JOURNAL.md.
+- ./scripts/dev.ps1 verify passed 185 tests in 176.23 seconds, plus 3/3
+  plain and 3/3 mock scenarios. ./scripts/dev.ps1 browser passed TypeScript,
+  Vite and 7/7 isolated Edge scenarios with CI=true.
+  The isolated harness passed 7/7 again after adding both logout response
+  orders and simulated-clock idle revocation. Browser identity was mocked.
+  Existing Starlette and Lucide warnings remain. Live OIDC, Linux CI and
+  screen readers remain unverified. Review before authorizing L2 contract
+  and model attribution work. Feature 7 on hold. No staging or commits.
+
+## 2026-12-18 — VS Code Copilot final Feature 6b corrections
+
+- Fixed authentication response ownership across dependent loads in
+  web/api.ts and web/main.tsx. A stale proposal, case, run, event or page
+  request now stops before publishing authentication state or starting its
+  next request. A current denial still conceals the workspace.
+- Preserved original-session logout intent in memory across a failed
+  "End original session" attempt, while a fresh revoked page load offers a
+  safe workspace sign-in path instead of persisting or guessing a CSRF token.
+- Kept proposal review actions during a recoverable linked-evidence outage.
+  Approval remains unavailable without the target payment; authorized reject
+  and stale invalidation remain visible. Backend eligibility and mutation
+  checks are unchanged.
+- Strengthened web/console.spec.js for the obsolete proposal-to-case chain,
+  original-session retry, revoked reload, 503 evidence outage and an actual
+  replacement proposal ID. The existing reused-case, focus, replay and
+  exactly-once browser checks remain in the suite.
+- First browser rerun exposed a test-only expected logout count mismatch
+  (expected 8, actual 7 because a paused interception bypasses the counting
+  route); corrected the assertion. No application failure.
+- Verification on local disposable PostgreSQL:
+  `./scripts/dev.ps1 verify` equivalent from a dotenv-free temporary copy:
+  185 passed, 0 failed, 0 skipped in 153.07 s, with 3/3 plain and 3/3 mock
+  scenarios. One existing Starlette deprecation warning.
+- Console: TypeScript and Vite production build passed; all seven Edge
+  scenarios passed in the isolated browser harness. The run covered
+  replacement, stale evidence, lost response, reviewer overlap, revoked
+  identity, delayed responses, missing evidence and filtered reused cases.
+  Existing Lucide use-client bundling warnings remain.
+- Unverified: live OIDC, hosted Linux Actions and real screen-reader speech.
+  L2 nullable API contracts and model attribution remain separate before
+  provider integration. Large-queue/polling optimization stays deferred until
+  measured. Feature 7 remains on hold. No staging, commits or pushes.
+
+## 2026-12-18 — VS Code Copilot identity/data ownership correction
+
+- Separated `/me` response ordering from the session/data generation in
+  web/api.ts. A successful identity check for the same session no longer
+  invalidates an active proposal, queue, case or investigation request.
+  Current authentication denial still clears CSRF state and conceals data.
+- Added a local AbortController for each Screen load. Manual refresh,
+  navigation or concealment cancels that screen's identity and dependent
+  requests; an unrelated successful `/me` cannot strand its loading state.
+- App and Screen identity handlers now distinguish `StaleIdentity`: the App
+  ignores obsolete identity results, while a still-mounted Screen retries
+  its identity/load pass. Real session invalidation still abandons data.
+- Added web/console.spec.js regressions for an active proposal released after
+  a newer idle `/me`, a late older successful `/me` after manual refresh and
+  a held investigation poll that continues to a third request after the idle
+  check. Obsolete 401 and proposal tests now accept intentional cancellation.
+- Verification: `npm run build` passed with TypeScript and Vite. Existing
+  Lucide use-client warnings remain. Isolated backend gate: 185 passed,
+  0 failed, 0 skipped in 66.82 s; plain and mock scenarios 3/3. All seven
+  Edge workflows passed in the isolated harness, including the new overlaps.
+- Live OIDC, hosted Linux and physical screen-reader output remain untested.
+  L2 and Feature 7 remain held. No staging, commits or pushes.
+
+## 2026-12-19 — Codex Feature 6b delayed response bodies
+
+- Fixed `web/api.ts` so completed headers alone cannot authorize a result.
+  Recheck session ownership, screen cancellation and identity ordering after
+  JSON settles, before accepting data, raising a failure or clearing CSRF.
+  A current denial still takes effect with an unreadable body. Malformed
+  successes report a generic error without echoing the response.
+- Added `web/response-body.spec.js`. The first 13 tests reproduced 10 failures
+  before the fix, with 3 passing controls. The final 15 tests cover older
+  identities, delayed errors, broken or malformed bodies, cancellation,
+  session changes and same-session progress. The suite runs once per full
+  browser harness invocation and also runs independently.
+- Extended `web/console.spec.js` to deliver idle 401 headers before a manual
+  refresh and finish the body afterward. The refreshed reviewer can still
+  open and dismiss the correct confirmation without submitting an approval.
+- Updated `AGENTS.md`, `OPS_AGENT_BUILD_GUIDE.md`, `README.md`,
+  `docs/investigations.md`, `docs/implementation-status.md` and the ignored
+  `CODEX-JOURNAL.md` with the contract, reproduction steps and handoff.
+
+Verification from the project root
+
+- `npm.cmd --prefix web test -- response-body.spec.js --workers=1` passed
+  15/15. Repeating the suite three times with `--repeat-each=3` passed
+  45/45. `npm.cmd --prefix web run build` passed TypeScript and Vite.
+- Reproduce the full gates with `./scripts/dev.ps1 verify` and
+  `./scripts/dev.ps1 browser`. This run used their local database helper
+  and the same Python gates from temporary source copies excluding the
+  project .env, with the current web build and specs. Backend 185 passed,
+  0 failed, 0 skipped in 154.30 s. Plain and mock scenarios each passed
+  3/3. Edge passed 7/7 workflows alongside the 15 client tests.
+- Codex self-review included a separate one-off Edge run against a synthetic
+  loopback HTTP server. Nine superseded streams (same and changed identities,
+  401, 403, 503, malformed and interrupted bodies) preserved review access
+  with no reloads or expiry events. A current malformed 401 hid approval
+  and showed sign-in. No page errors. Existing Starlette and Lucide warnings
+  remain. Git whitespace checks passed with line-ending notices.
+
+Next safe action is owner review, including the new untracked test file.
+Live OIDC, hosted Linux CI and screen-reader speech were not tested. L2
+nullable fields and model attribution stay separate before provider work.
+Feature 7 remains on hold. No staging, commits or pushes.
