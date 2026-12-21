@@ -1,16 +1,15 @@
 """Bounded model-assisted proposal workflow; approval is never an agent tool."""
 
 import json
-import os
 import uuid
 from dataclasses import dataclass, field
-from pathlib import Path
 from typing import Any, Protocol
 
 import httpx
 import openai
-from dotenv import load_dotenv
 from pydantic import BaseModel, ConfigDict, ValidationError
+
+from ops_agent.settings import SettingsError, load_settings
 
 MAX_MODEL_CALLS = 4
 MAX_TOOLS_PER_CALL = 4
@@ -65,6 +64,7 @@ class ModelTurn:
     input_tokens: int | None = None
     output_tokens: int | None = None
     reported_model: str | None = None
+    finish_reason: str | None = None
 
 
 class Model(Protocol):
@@ -76,24 +76,33 @@ class ModelFailure(Exception):
 
 
 class OpenAIModel:
+    @staticmethod
+    def request_body(model: str, history: list[dict[str, Any]], instructions: str, decision_format: dict) -> dict:
+        return dict(model=model, instructions=instructions, input=history, tools=TOOLS,
+                    max_output_tokens=500, parallel_tool_calls=False, store=False,
+                    text={"format": decision_format})
+
     def __init__(self) -> None:
-        load_dotenv(Path(__file__).resolve().parent.parent / ".env")
-        key = os.getenv("OPENAI_API_KEY", "").strip()
-        self.model = os.getenv("OPENAI_MODEL", "gpt-4.1-mini").strip()
-        if not key or not self.model:
-            raise ModelFailure("OPENAI_API_KEY and OPENAI_MODEL must be configured.")
-        self.client = openai.OpenAI(api_key=key, max_retries=0, timeout=30.0)
+        try:
+            settings = load_settings()
+        except SettingsError as exc:
+            raise ModelFailure(str(exc)) from None
+        status = settings.provider_status("openai")
+        if not status.available:
+            raise ModelFailure(status.reason)
+        self.model = settings.openai_model
+        self.client = openai.OpenAI(
+            api_key=settings.openai_api_key.reveal(), base_url="https://api.openai.com/v1",
+            max_retries=0, timeout=30.0,
+            http_client=httpx.Client(timeout=30.0, trust_env=False, follow_redirects=False),
+        )
 
     def close(self) -> None:
         self.client.close()
 
     def next_turn(self, history: list[dict[str, Any]]) -> ModelTurn:
         try:
-            response = self.client.responses.create(
-                model=self.model, instructions=INSTRUCTIONS, input=history, tools=TOOLS,
-                max_output_tokens=500, parallel_tool_calls=False, store=False,
-                text={"format": DECISION_FORMAT},
-            )
+            response = self.client.responses.create(**self.request_body(self.model, history, INSTRUCTIONS, DECISION_FORMAT))
         except openai.APIStatusError as exc:
             raise ModelFailure(f"Model request failed (HTTP {exc.status_code}); check model access and quota.") from None
         except openai.APIConnectionError:

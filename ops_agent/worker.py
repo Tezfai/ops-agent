@@ -11,13 +11,15 @@ from sqlalchemy import func, select, text
 from sqlalchemy.exc import DBAPIError, SQLAlchemyError
 from sqlalchemy.orm import Session
 
+from ops_agent import providers
 from ops_agent.actors import PROPOSE, Actor, ActorDenied, membership_actor
 from ops_agent.agent import Model, ModelFailure, ModelTurn, ToolCall
 from ops_agent.database import create_database_engine
 from ops_agent.demo import DEMO_CUSTOMER_ID, LOCAL_DEMO_WORKSPACE
 from ops_agent.gateway import Decision, ScriptedModel, dispatch, reconcile_evidence
-from ops_agent.models import AuditEvent, Case, Run, ToolEvent
-from ops_agent.settings import load_settings
+from ops_agent.errors import PolicyRefusal
+from ops_agent.models import AuditEvent, Case, ProviderCall, Run, ToolEvent
+from ops_agent.settings import Settings, load_settings
 
 LEASE = timedelta(seconds=30)
 
@@ -120,39 +122,104 @@ def fenced(engine, job: Claim, settings):
             raise LostLease
 
 
-def execute(engine, job: Claim, model: Model, settings):
+def reserve_call(session: Session, run: Run, step: int, settings: Settings) -> float | None:
+    """Commit before sending. A crash cannot make a possibly billed turn replayable."""
+    if session.get(ProviderCall, (run.id, step)) is not None:
+        raise providers.ProviderFailure("provider_response_unknown")
+    hosted = run.provider == "openai"
+    # Serialize admission across processes, never hold the lock during inference.
+    session.execute(select(func.pg_advisory_xact_lock(507, 1 if hosted else 2)))
+    now = session.execute(select(func.clock_timestamp())).scalar_one()
+    calls = select(func.count()).select_from(ProviderCall).join(Run).where(Run.provider == run.provider)
+    if hosted:
+        count = session.scalar(calls.where(ProviderCall.reserved_at > now - timedelta(hours=24)))
+        if count >= settings.hosted_daily_call_limit:
+            raise providers.ProviderFailure("provider_budget_exhausted")
+    elif session.scalar(calls.where(Run.state == "running", Run.lease_until > now,
+                                    ProviderCall.finish_reason.is_(None))):
+        # Another worker is using the local GPU. Yield this claim for a later poll.
+        run.lease_until = min(now + timedelta(seconds=2), run.deadline)
+        return None
+    seconds = min(30 if hosted else 60, (run.deadline - now).total_seconds() - 2)
+    if seconds <= 0:
+        raise providers.ProviderFailure("deadline_exceeded")
+    run.lease_until = min(now + timedelta(seconds=seconds + 2), run.deadline)
+    session.add(ProviderCall(run_id=run.id, step=step))
+    return time.monotonic() + seconds
+
+
+def execute(engine, job: Claim, model: Model | None, settings: Settings, *, transport=None):
     while True:
         with fenced(engine, job, settings) as context:
             if context is None:
                 return
             session, run, item, actor = context
             previous = session.get(ToolEvent, (run.id, 1))
-            history: list[dict] = [{"request": item.request}]
-            if previous:
-                history.append({"payments": previous.evidence, "complete": True})
+            step = 2 if previous else 1
+            try:
+                target = providers.resolve(settings, run.provider, item.workspace_id, item.customer_id)
+                if not providers.matches(run, target):
+                    raise providers.ProviderFailure("provider_config_changed")
+                if target.provider == "mock":
+                    history: list[dict] = [{"request": item.request}]
+                    if previous:
+                        history.append({"payments": previous.evidence, "complete": True})
+                    cutoff = None
+                else:
+                    history = providers.conversation(previous)
+                    cutoff = reserve_call(session, run, step, settings)
+                    if cutoff is None:
+                        return
+            except (PolicyRefusal, providers.ProviderFailure) as exc:
+                code = exc.reason if isinstance(exc, PolicyRefusal) else str(exc)
+                state = "timed_out" if code == "deadline_exceeded" else "failed"
+                finish(session, run, item, state, error=code)
+                return
         # A stuck or crashed provider cannot pin a connection or prevent another claim.
         error = None
         turn = None
+        started = time.monotonic()
         try:
-            turn = model.next_turn(history)
+            if cutoff is None:
+                turn = (model or ScriptedModel()).next_turn(history)
+            else:
+                if started >= cutoff:
+                    raise TimeoutError
+                turn = providers.invoke(target, history, settings, cutoff - started, transport)
+        except providers.ProviderFailure as exc:
+            error = str(exc)
         except TimeoutError:
             error = "provider_timeout"
         except ModelFailure:
             error = "provider_failure"
         except Exception:
             error = "provider_error"
+        elapsed = int((time.monotonic() - started) * 1000)
         with fenced(engine, job, settings) as context:
             if context is None:
                 return
             session, run, item, actor = context
+            if cutoff is not None:
+                call = session.get_one(ProviderCall, (run.id, step))
+                call.duration_ms = elapsed
+                call.finish_reason = error
+                if isinstance(turn, ModelTurn):
+                    call.finish_reason = turn.finish_reason
+                    call.input_tokens, call.output_tokens = turn.input_tokens, turn.output_tokens
+                # The history guard accepts one outcome while the run is still running.
+                session.flush()
             if error:
                 finish(session, run, item, "timed_out" if error == "provider_timeout" else "failed", error=error)
                 return
-            run.observed_model = "scripted-v1"
-            previous = session.get(ToolEvent, (run.id, 1))
             if not isinstance(turn, ModelTurn) or not isinstance(turn.calls, list) or not isinstance(turn.text, str):
                 finish(session, run, item, "failed", error="malformed_response")
                 return
+            # Keep the latest reported ID across turns and lease recovery. A
+            # missing or invalid report cannot establish or erase an observation.
+            reported = turn.reported_model
+            if settings.safe_identifier(reported):
+                run.observed_model = reported
+            previous = session.get(ToolEvent, (run.id, 1))
             if turn.calls:
                 if len(turn.calls) != 1 or turn.text or not isinstance(turn.calls[0], ToolCall):
                     finish(session, run, item, "failed", error="malformed_response")
@@ -181,12 +248,12 @@ def execute(engine, job: Claim, model: Model, settings):
             return
 
 
-def work_once(engine, settings, model=None) -> bool:
+def work_once(engine, settings, model=None, *, transport=None) -> bool:
     job = claim(engine)
     if job is None:
         return False
     try:
-        execute(engine, job, model or ScriptedModel(), settings)
+        execute(engine, job, model, settings, transport=transport)
     except DBAPIError as exc:
         if getattr(exc.orig, "sqlstate", None) not in ("55P03", "57014", "25P04"):
             raise

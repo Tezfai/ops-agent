@@ -1,7 +1,7 @@
 # ops-agent
 
 Investigate synthetic duplicate charges and send eligible proposals to a
-separate human reviewer. The local API and scripted worker use PostgreSQL.
+separate human reviewer. The local API and investigation worker use PostgreSQL.
 Only an authorized backend review can write a simulated refund. No payment
 processor is connected.
 
@@ -14,7 +14,9 @@ flowchart LR
     Analyst -->|Open case, queue run| API[FastAPI]
     API --> DB[(PostgreSQL)]
     Worker -->|Claim, save progress| DB
-    Worker --> Mock[Scripted model]
+    Worker --> Mock[Scripted model by default]
+    Worker -.-> Local[Optional loopback model]
+    Worker -.-> Hosted[Opt-in OpenAI]
     Worker --> Gateway[Evidence and proposal tools]
     Gateway --> Policy[Backend eligibility]
     Policy --> DB
@@ -62,12 +64,25 @@ the build at startup. See the [operator walkthrough](docs/investigations.md).
 For development `npm.cmd --prefix web run dev` proxies API and authentication
 requests to the loopback API. Use the built same-origin app for shared mode.
 
+The console shows the default provider for new investigations. Open a case
+to see the run's own source, requested model, last reported model, prompt
+version and initiating analyst. A queued run has no observed model yet.
+If a run ends without a valid report, the panel says **Not reported**.
+The default `mock` path needs no inference key. An analyst can also select
+the [configured provider](#investigation-providers). Expand **Model calls**
+for latency, finish status and available usage. Unknown token counts stay
+unknown, including when a response was interrupted.
+
 Run `./scripts/dev.ps1 browser` on Windows with Edge installed for TypeScript,
-Vite and Playwright. The harness uses temporary schemas, a temporary HTTP
-server and the real worker with a scripted model that waits for the reload
-check. Seven browser scenarios include overlapping approvals, a lost approval
-response, keyboard focus and simulated shared-session changes. The harness
-also runs focused tests that delay JSON after the response headers arrive.
+Vite and Playwright. The build also checks type-only nullable response
+assertions in `web/api.ts`. The harness uses temporary schemas, a temporary HTTP
+server and the real worker. Seven scripted workflows include overlapping
+approvals, a lost approval response, keyboard focus and simulated shared
+sessions. An eighth uses the local adapter with an in-memory HTTP response
+through approval and receipt reload. Two browser tests use synthetic API
+responses to check attribution, missing reports and hosted opt-in.
+The harness also runs focused tests that delay JSON
+after the response headers arrive.
 Run just those tests without Docker or a browser using
 `npm.cmd --prefix web test -- response-body.spec.js --workers=1`.
 
@@ -99,7 +114,7 @@ separate disposable test database (`ops_agent_test`):
 ```powershell
 .\scripts\dev.ps1 setup    # venv + deps, start PostgreSQL, migrate, seed
 .\scripts\dev.ps1 start    # API on http://127.0.0.1:8000 (Ctrl+C to stop); does not reseed
-.\scripts\dev.ps1 worker   # separate terminal, local scripted worker
+.\scripts\dev.ps1 worker   # separate terminal, mock by default
 .\scripts\dev.ps1 test -PytestArgs tests/test_integration.py   # isolated local schemas
 .\scripts\dev.ps1 doctor   # configuration and service status, no secrets shown
 .\scripts\dev.ps1 stop     # stop PostgreSQL; data is kept
@@ -136,8 +151,10 @@ Do not overwrite an existing `.env` or paste credentials into chat.
    project. If reusing an Azure deployment instead, the configuration and
    model check must be adapted for Azure rather than requiring an OpenAI key.
 
-Existing process environment variables take precedence over `.env`. The model
-check uses the OpenAI API and makes one small request, which may incur charges.
+Existing process environment variables take precedence over `.env`. Set
+`ALLOW_HOSTED_CALLS=true` only when deliberately authorizing billable calls.
+The optional OpenAI smoke check makes one small request. The CLI smoke test,
+hosted agent and live benchmark commands all require this flag and a key.
 
 ## Smoke checks
 
@@ -237,11 +254,48 @@ mapping, never automatic exposure. Keep a pre-upgrade backup: downgrade is
 refused if it would discard identity data. Restore that backup to a separate
 database and verify counts before switching back.
 
+## Investigation providers
+
+For an existing local installation stop both API and worker, back up the
+demo database and run `./scripts/dev.ps1 migrate` to apply **0007**. Rebuild
+with `npm.cmd --prefix web run build`. Restart the API and worker with matching
+settings. Keep the same configuration on every worker. The console never
+accepts a model name, key or service URL as input.
+
+| Use | Server configuration | What the analyst sees |
+| --- | --- | --- |
+| Scripted demo | `MODEL_PROVIDER=mock` and `ALLOW_HOSTED_CALLS=false` are the defaults. | Simulation is always selectable. No network inference. |
+| Local inference | Set `MODEL_PROVIDER=local`, `SMALL_MODEL`, `SMALL_MODEL_REVISION` and a loopback HTTP `SMALL_MODEL_BASE_URL` ending in the API base path, e.g. `http://127.0.0.1:11434/v1`. | Local model and simulation. Check the installed revision with `./scripts/dev.ps1 doctor`. |
+| Billable hosted inference | Set `MODEL_PROVIDER=openai`, `OPENAI_API_KEY`, `OPENAI_MODEL` and `ALLOW_HOSTED_CALLS=true` in the ignored server configuration. | OpenAI requires explicit selection and confirmation on the seeded synthetic account. Simulation remains available. |
+
+Use synthetic data only. The durable adapters send a fixed investigation
+request followed by scoped payment facts. Free-form ticket text, session
+data and raw payment methods stay out of the model input. An unavailable
+selection fails explicitly. No worker automatically switches providers.
+The local service runs on the worker host. Keep the worker on that host
+when PostgreSQL runs in Docker. Redirects and environment proxies are off.
+
+Run `./scripts/dev.ps1 doctor` to check the selected configuration without
+inference. Expect **mock (selected)** for the default demo. Local discovery
+can report a listed model and an Ollama digest prefix. The doctor never
+contacts OpenAI. For local setup use the model server on your machine.
+Hosted credentials are managed in the [OpenAI project settings](https://platform.openai.com/settings/organization/projects).
+To disable optional inference, set `MODEL_PROVIDER=mock` and
+`ALLOW_HOSTED_CALLS=false` and restart both processes. Existing attempts
+keep their original identity and cannot switch to another model.
+
+At most two external calls are reserved per investigation. The default
+hosted limit is **10 calls in a rolling 24 hours**, shared by workers using
+the same database. This limits call count. Actual charges depend on usage.
+Failed or interrupted requests still count. Standalone CLI experiments
+have separate bounds and do not use this database budget. See the
+[provider contract and recovery rules](docs/investigations.md#provider-calls).
+
 ## Durable investigations
 
 Follow the [PowerShell walkthrough and API contract](docs/investigations.md)
 to queue a case, restart the worker or reconnect to the result. Run the
-scripted worker in a separate terminal. It needs no model key. The analyst
+investigation worker in a separate terminal. The default demo needs no model key. The analyst
 opens a case and starts a run. Only a reviewer can approve, reject or
 invalidate a proposal. A blocked tool attempt is recorded as an investigation
 failure, distinct from a correct no-refund result. Currency and amount
@@ -394,7 +448,7 @@ The runner requires the test dependencies installed in the setup above.
 The CLI sends its message and the results of its tools to OpenAI. **Use only
 synthetic demo data and messages; never send credentials, real customer data,
 or other sensitive information.** Requests can incur charges. It uses
-`OPENAI_API_KEY` and `OPENAI_MODEL` from the smoke check, makes at most four
+`ALLOW_HOSTED_CALLS=true`, `OPENAI_API_KEY` and `OPENAI_MODEL` from the smoke check, makes at most four
 model calls with retries disabled, and reports backend-confirmed proposals and
 tool failures rather than trusting model claims. `list_payments` and
 `propose_refund` are the only tools. A proposal is not an approval: even a

@@ -153,6 +153,10 @@ nav a[aria-current],
   display: block;
   margin-top: 5px;
 }
+.meta p {
+  font-size: 12px;
+  gap: 6px;
+}
 header {
   background: white;
   border-bottom: 1px solid var(--line);
@@ -408,6 +412,32 @@ footer {
   white-space: pre-wrap;
   display: block;
 }
+.startRun label {
+  font-size: 13px;
+  margin-bottom: 7px;
+  grid-template-columns: minmax(0, 1fr);
+}
+.startRun button {
+  margin-top: 14px;
+}
+.startRun .billing {
+  grid-template-columns: auto 1fr;
+  align-items: start;
+  line-height: 1.5;
+}
+.billing input {
+  margin: 3px 0;
+  accent-color: var(--accent);
+}
+.providerInfo {
+  font-size: 13px;
+  margin: 15px 0;
+}
+.providerInfo summary {
+  cursor: pointer;
+  color: var(--accent);
+  font-weight: 550;
+}
 .panel {
   padding: 23px;
 }
@@ -472,7 +502,7 @@ dd {
 }
 @media (max-width: 1050px) {
   .mobileModel {
-    display: inline;
+    display: block;
   }
   .shell {
     grid-template-columns: 1fr;

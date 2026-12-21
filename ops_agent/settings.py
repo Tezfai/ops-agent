@@ -9,9 +9,11 @@ from __future__ import annotations
 
 import ipaddress
 import os
+import re
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import TypeGuard
 from urllib.parse import urlsplit
 
 from dotenv import dotenv_values
@@ -22,6 +24,8 @@ DEFAULT_DOTENV = PROJECT_ROOT / ".env"
 APP_ENVS = ("local", "test", "shared")
 AUTH_MODES = ("local_demo", "oidc")
 MODEL_PROVIDERS = ("mock", "local", "openai")
+MODEL_ID_MAX_LENGTH = 50
+MODEL_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*(?:[/:][A-Za-z0-9][A-Za-z0-9._-]*)*")
 LOOPBACK_HOSTS = ("127.0.0.1", "localhost", "::1")
 MIN_SESSION_SECRET_LENGTH = 32
 # Obvious development values that must never protect a shared deployment.
@@ -31,6 +35,7 @@ WEAK_SESSION_SECRETS = frozenset({"dev", "development", "secret", "changeme", "c
 SETTING_NAMES = (
     "APP_ENV", "AUTH_MODE", "MODEL_PROVIDER", "ALLOW_HOSTED_CALLS",
     "RUN_ACTOR_LIMIT", "RUN_WORKSPACE_LIMIT",
+    "HOSTED_DAILY_CALL_LIMIT", "LOCAL_RUN_SECONDS", "HOSTED_RUN_SECONDS",
     "DATABASE_URL", "TEST_DATABASE_URL",
     "OPENAI_API_KEY", "OPENAI_MODEL",
     "SMALL_MODEL_BASE_URL", "SMALL_MODEL", "SMALL_MODEL_REVISION", "SMALL_MODEL_MAX_TOKENS",
@@ -41,6 +46,9 @@ SECRET_NAMES = frozenset({"DATABASE_URL", "TEST_DATABASE_URL", "OPENAI_API_KEY",
 DEFAULTS = {
     "RUN_ACTOR_LIMIT": "4",
     "RUN_WORKSPACE_LIMIT": "16",
+    "HOSTED_DAILY_CALL_LIMIT": "10",
+    "LOCAL_RUN_SECONDS": "180",
+    "HOSTED_RUN_SECONDS": "90",
     "APP_ENV": "local",
     "AUTH_MODE": "local_demo",
     "MODEL_PROVIDER": "mock",
@@ -54,6 +62,11 @@ DEFAULTS = {
 
 class SettingsError(ValueError):
     """Invalid or unusable configuration. Messages name settings, never values."""
+
+
+def valid_identifier(value: object, limit: int = MODEL_ID_MAX_LENGTH) -> TypeGuard[str]:
+    return (isinstance(value, str) and len(value) <= limit and MODEL_ID.fullmatch(value) is not None
+            and not value.lower().startswith(("sk-", "hf_", "bearer-")))
 
 
 class Secret:
@@ -109,8 +122,17 @@ class Settings:
     session_secret: Secret
     run_actor_limit: int = 4
     run_workspace_limit: int = 16
+    hosted_daily_call_limit: int = 10
+    local_run_seconds: int = 180
+    hosted_run_seconds: int = 90
     # Names whose value came from the environment or .env rather than a default.
     explicitly_set: frozenset[str] = field(default_factory=frozenset)
+
+    def safe_identifier(self, value: object, limit: int = MODEL_ID_MAX_LENGTH) -> bool:
+        return valid_identifier(value, limit) and not any(
+            secret and secret.reveal() in value for secret in
+            (self.openai_api_key, self.oidc_client_secret, self.session_secret)
+        )
 
     def provider_status(self, name: str | None = None) -> ProviderStatus:
         name = name or self.model_provider
@@ -128,6 +150,10 @@ class Settings:
             if not is_loopback_http_url(self.small_model_base_url):
                 return ProviderStatus("local", False, ("SMALL_MODEL_BASE_URL",),
                                       "SMALL_MODEL_BASE_URL must be an HTTP loopback URL without credentials.")
+            if not self.safe_identifier(self.small_model) or not self.safe_identifier(self.small_model_revision, 128):
+                return ProviderStatus("local", False, reason="Check SMALL_MODEL and SMALL_MODEL_REVISION identifiers.")
+            if not 1 <= self.small_model_max_tokens <= 4096:
+                return ProviderStatus("local", False, reason="SMALL_MODEL_MAX_TOKENS must be between 1 and 4096.")
             return ProviderStatus("local", True, reason="Settings present; connection and inference not verified.")
         if name == "openai":
             missing = []
@@ -141,6 +167,8 @@ class Settings:
                 reason = "Hosted calls are disabled." if "ALLOW_HOSTED_CALLS" in missing else "Hosted model not configured."
                 return ProviderStatus("openai", False, tuple(missing),
                                       f"{reason} Required: " + ", ".join(missing) + ". Hosted calls are billable.")
+            if not self.safe_identifier(self.openai_model):
+                return ProviderStatus("openai", False, reason="Check the OPENAI_MODEL identifier.")
             return ProviderStatus("openai", True, reason="Configured and explicitly enabled; calls are billable.")
         raise SettingsError(f"Unknown model provider; MODEL_PROVIDER must be one of {', '.join(MODEL_PROVIDERS)}.")
 
@@ -201,11 +229,14 @@ def is_https_endpoint(value: str) -> bool:
 def is_loopback_http_url(value: str) -> bool:
     try:
         parsed = urlsplit(value)
-        _ = parsed.port
+        port = parsed.port
     except ValueError:
         return False
     return (parsed.scheme == "http" and parsed.hostname in LOOPBACK_HOSTS
-            and not parsed.username and not parsed.password and not parsed.query and not parsed.fragment)
+            and parsed.username is None and parsed.password is None and port != 0
+            and re.fullmatch(r"http://(?:127\.0\.0\.1|localhost|\[::1\])(?::[0-9]{1,5})?(?:/[\w.-]+)*/?",
+                             value, re.ASCII | re.IGNORECASE) is not None
+            and not {".", ".."}.intersection(parsed.path.split("/")))
 
 
 def database_target(url: Secret) -> str:
@@ -275,18 +306,21 @@ def load_settings(environ: Mapping[str, str] | None = None,
                   dotenv_path: Path | None = DEFAULT_DOTENV) -> Settings:
     raw, explicit = read_raw(environ, dotenv_path)
     max_tokens = raw["SMALL_MODEL_MAX_TOKENS"]
-    if not (max_tokens.isascii() and max_tokens.isdecimal()) or int(max_tokens) < 1:
+    if not (max_tokens.isascii() and max_tokens.isdecimal()) or len(max_tokens) > 6 or int(max_tokens) < 1:
         raise SettingsError("SMALL_MODEL_MAX_TOKENS must be a positive integer.")
 
-    def limit(name: str) -> int:
+    def limit(name: str, maximum: int = 999999) -> int:
         value = raw[name]
-        if not (value.isascii() and value.isdecimal() and len(value) <= 6 and int(value) > 0):
-            raise SettingsError(f"{name} must be an integer between 1 and 999999.")
+        if not (value.isascii() and value.isdecimal() and len(value) <= 6 and 0 < int(value) <= maximum):
+            raise SettingsError(f"{name} must be an integer between 1 and {maximum}.")
         return int(value)
 
     return Settings(
         run_actor_limit=limit("RUN_ACTOR_LIMIT"),
         run_workspace_limit=limit("RUN_WORKSPACE_LIMIT"),
+        hosted_daily_call_limit=limit("HOSTED_DAILY_CALL_LIMIT", 1000),
+        local_run_seconds=limit("LOCAL_RUN_SECONDS", 600),
+        hosted_run_seconds=limit("HOSTED_RUN_SECONDS", 600),
         app_env=_choice("APP_ENV", raw["APP_ENV"], APP_ENVS),
         auth_mode=_choice("AUTH_MODE", raw["AUTH_MODE"], AUTH_MODES),
         model_provider=_choice("MODEL_PROVIDER", raw["MODEL_PROVIDER"], MODEL_PROVIDERS),

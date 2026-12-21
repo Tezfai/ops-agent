@@ -1,15 +1,18 @@
 """Run Playwright against a temporary loopback server and disposable test schemas."""
 import asyncio
+import json
 import os
 import socket
 import subprocess
 import sys
 import threading
 import time
+from dataclasses import replace
 from datetime import timedelta
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
+import httpx
 import uvicorn
 from sqlalchemy.engine import make_url
 from sqlalchemy.orm import Session, sessionmaker
@@ -34,6 +37,31 @@ class SlowMock(ScriptedModel):
                 raise TimeoutError("Browser did not confirm the active reload")
             time.sleep(.05)
         return super().next_turn(history)
+
+
+def local_fixture(release: Path) -> httpx.MockTransport:
+    """Only the HTTP boundary is synthetic. Exercise the real queue, worker and gateway."""
+    async def respond(request):
+        async def released():
+            while not release.exists():
+                await asyncio.sleep(.05)
+
+        await asyncio.wait_for(released(), 20)
+        messages = json.loads(request.content)["messages"]
+        if messages[-1]["role"] == "user":
+            name, arguments = "list_payments", {}
+        else:
+            evidence = json.loads(messages[-1]["content"])
+            name, arguments = "propose_refund", {"payment_id": evidence["payments"][1]["id"]}
+        call = {"type": "function", "id": "call_" + name,
+                "function": {"name": name, "arguments": json.dumps(arguments)}}
+        return httpx.Response(200, json={
+            "model": "reported-local", "choices": [{"finish_reason": "tool_calls",
+            "message": {"role": "assistant", "tool_calls": [call]}}],
+            "usage": {"prompt_tokens": 120, "completion_tokens": 15},
+        })
+
+    return httpx.MockTransport(respond)
 
 
 def correct_evidence(db, scenario, payment_ids):
@@ -84,6 +112,13 @@ def check(engine, scenario):
                 time.sleep(.05)
             else:
                 raise RuntimeError("Local test server failed to start")
+            transport = None
+            if scenario == "local":
+                app.state.settings = replace(app.state.settings, model_provider="local",
+                                             small_model_base_url="http://127.0.0.1:11434/v1",
+                                             small_model="fixture-local", small_model_revision="fixture-v1",
+                                             small_model_max_tokens=256)
+                transport = local_fixture(release)
             env = {k: v for k, v in os.environ.items() if k.upper() in {
                 "PATH", "HOME", "USERPROFILE", "LOCALAPPDATA", "SYSTEMROOT", "TEMP", "TMP",
                 "PROGRAMFILES", "PROGRAMFILES(X86)", "SYSTEMDRIVE", "APPDATA", "COMSPEC", "PATHEXT", "CI", "PLAYWRIGHT_BROWSERS_PATH"}}
@@ -100,7 +135,7 @@ def check(engine, scenario):
                         if correction.exists():
                             correct_evidence(db, scenario, payment_ids)
                             correction.unlink()
-                        if not work_once(db, app.state.settings, SlowMock(release)):
+                        if not work_once(db, app.state.settings, SlowMock(release), transport=transport):
                             time.sleep(.1)
                     if tests.returncode:
                         raise SystemExit(tests.returncode)
@@ -126,7 +161,7 @@ def main():
                       ALLOW_HOSTED_CALLS="false")
     engine = create_database_engine(value)
     try:
-        for scenario in ("duplicate", "separate", "reject", "replacement", "stale", "race", "lost"):
+        for scenario in ("local", "duplicate", "separate", "reject", "replacement", "stale", "race", "lost"):
             check(engine, scenario)
     finally:
         engine.dispose()

@@ -15,25 +15,34 @@ Status labels: **verified** (tested in this checkout), **partial**, **missing**,
 - One feature at a time; stop after each feature for an explicit "continue".
 - `.env` is never read, printed or edited by the agent.
 
-## Resume checkpoint (2026-12-19, Feature 6b delayed response bodies verified locally)
+## Resume checkpoint (2026-12-19, Feature 7 provider integration)
 
-**Stop for owner review. Feature 7 is on hold.** Base dd5e86b on main.
-The owner controls staging, commits and pushes. No schema changes since 0006.
-See [console setup](../README.md#operator-console), [walkthrough](investigations.md)
-and the latest verification entry below. Feature 6a approval protections remain
-in scope for regression testing. Feature 6b covers shared session handling
-(M2), dialog focus (M3), browser recovery and contention (M4), payment
-comparisons (M5) and queue navigation (L1).
+**Stop for owner review before Feature 8.** Base `77d0234` on main includes
+6b. This working tree also contains the earlier ignore and L2 changes.
+Include new files `ops_agent/providers.py` and
+`alembic/versions/0007_run_providers.py` in review. The owner stages,
+commits and pushes.
 
-Next safe action is owner review of the 6b diff, including the new
-`web/response-body.spec.js` file. Headers and JSON can arrive separately.
-An older response must still belong to the current session, screen and
-identity check before it can affect the UI. See the latest verification
-entry for local results and open risks.
-Before provider integration, reconcile remaining nullable contracts and model
-attribution (L2) with explicit approval. Measure before optimizing large queues
-and polling (L3). Hosted Actions, live shared identity and the Feature 8
-evaluation catalog remain open.
+The default is `mock`. The optional server-selected provider is local
+Chat Completions or OpenAI Responses. The latter requires explicit
+authorization, a key and the seeded synthetic account. A worker reserves
+each external turn before dispatch, persists bounded metadata and never
+replays an unconfirmed request. Approval remains a separate human action.
+See [provider setup](../README.md#investigation-providers) and
+[API, budgets and recovery](investigations.md#provider-calls).
+
+Local verification passed 232 backend tests, both three-scenario suites,
+the TypeScript and Vite build, ten browser tests and 15 response timing
+tests. Both external providers used in-memory HTTP fakes. See the latest
+log entry for the verification boundary. Migration head `0007_run_providers`
+was exercised in disposable schemas. The persistent demo was not migrated.
+Stop old API and worker processes before upgrading an existing demo. Back up
+first, run `./scripts/dev.ps1 migrate` and rebuild the web bundle.
+
+Live provider behavior and model identity, hosted Linux Actions and live
+OIDC remain unverified. L3 performance changes still require measurements.
+Feature 8 covers the read-only evaluation catalog and QLoRA diagnostics.
+Keep reserved families and training work out of routine verification.
 
 ### Historical backend CI checkpoint
 
@@ -313,24 +322,24 @@ together. Neither agent has an approval tool (`agent.py` TOOLS;
 | §3 Hosted / Ollama results, dataset v1.1, QLoRA pilot | preserved | Files present; hashes below. Reports not re-run. |
 | §4 Modular layout (api/domain/services) | partial | `main.py`, `actors.py`, `oidc.py`, `policy.py`, `review.py`; case and run service in `investigations.py`, worker in `worker.py`. |
 | §4 Durable runs + worker process | verified locally | PostgreSQL leases and crash recovery in `test_run_crash_after_proposal_commit`. |
-| §5 Typed settings loader | verified | `ops_agent/settings.py` and `tests/test_settings.py`; API startup enforces identity settings. Legacy model adapters deferred to Feature 7. |
+| §5 Typed settings loader | verified | API and worker share provider settings, model validation and budget limits. The hosted CLI and smoke check require explicit opt-in. |
 | §5 Doctor command | verified | `scripts/dev.ps1 doctor` checked loopback DB and migration head without inference. |
 | §5 Local PostgreSQL / separate test DB | verified | Feature 2: `compose.yaml`, `scripts/dev.ps1`, `ops_agent` + `ops_agent_test` DBs; fresh setup, repeat seed, tests and restart drill run 2026-12-16. |
 | §3 Backend integration tests (concurrency, replay, rollback) | verified | First run in this checkout: `tests/test_integration.py` 15/15 against local PostgreSQL (Feature 2); 25/25 after Feature 3. |
 | §5 `.env.example` | verified | Includes runtime, test DB, provider and shared identity settings. |
 | §5 Mock provider for app runtime | verified locally | `gateway.ScriptedModel` in worker plus separate scenario CLI. |
 | §6 Domain policy module | verified | `ops_agent/policy.py` (Feature 3), used by proposal creation and approval. |
-| §6 Case / run / tool-event / audit / idempotency tables | verified locally | `audit_events` (append-only trigger) and `idempotency_keys` added in Feature 3b (migration 0003). Migration 0005 adds cases, runs and tool_events. Migration 0006 adds proposal ownership constraints and protects tool history. |
+| §6 Case / run / tool-event / audit / idempotency tables | verified locally | Migration 0003 adds audit and idempotency. Migration 0005 adds cases, runs and tool events. Migration 0006 protects proposal links and tool history. Migration 0007 pins run targets and protects provider reservations and outcomes. |
 | §6 Proposal states | verified | `pending` → `approved` / `rejected` / `invalidated`, with `version`, `decision_reason`, `decided_by`, `decided_at` (Feature 3b). No `expired` state yet (no expiry policy defined). |
 | §6 One pending proposal per payment | verified | Partial unique index `uq_refund_proposals_one_pending` (migration 0002); reuse returns 200 `reused: true` (Feature 3). |
 | §6 Atomic approval with lock + recheck | verified | Lock order invoice → payment → proposal; eligibility + evidence fingerprint rechecked (Feature 3). |
 | §6 Idempotency-Key, expected_version, reviewer identity | verified | Live role and workspace checked before key replay. Revoked reviewers receive 403, including through aliases. |
 | §6 Workspace / tenant scoping | verified | `Customer.workspace_id`, membership and SQL predicates on every existing business route. Scoped case, activity, enqueue and run status routes tested. |
 | §7 `/api/v1/*` contract, error envelope, health | partial | `/me`, payments, proposals, review and refunds under `/api/v1`; same handlers as legacy paths. Public health. Typed case/run responses, scoped activity and opt-in proposal pagination. Final error envelope remains. |
-| §8 Provider-neutral contract | partial | `Model` protocol (`agent.py:70`) with OpenAI and local adapters. Bounds 4 model calls / 4 tools per call (`agent.py:15-16`); scripted worker uses stricter two-turn, two-tool limits and 180 s deadline. |
-| §8 Loopback-only local endpoint | verified | `local_model.py:37-43`; `tests/test_local_model.py` passed. |
-| §8 Hosted calls explicitly enabled | missing | Hosted adapter runs whenever a key is configured; no `ALLOW_HOSTED_CALLS`. |
-| §9 Operator console (web/) | partial | Core paths, 6a and 6b verified locally through the delayed-body fix. Owner review, hosted CI and the catalog remain open. |
+| §8 Provider-neutral contract | verified with fakes | Product prompt v2, common two-tool contract, model attribution, latency and optional usage. Legacy experiment prompts preserved. |
+| §8 Loopback-only local endpoint | verified locally | Validated HTTP loopback address, no environment proxy or redirect. One local turn in flight per database. |
+| §8 Hosted calls explicitly enabled | verified with fakes | `ALLOW_HOSTED_CALLS` and key required. Durable OpenAI runs also require selection, demo scope and shared reservation budget. |
+| §9 Operator console (web/) | partial | Core paths, 6a, 6b, L2 and provider controls checked in Edge. Hosted CI and evaluation catalog remain open. |
 | §10 Identity / roles / OIDC | verified locally | Loopback personas and shared auth code + PKCE tested with fake provider transport. Live provider, TLS and browser not verified. |
 | §11 QLoRA diagnostic command | missing | `training/pilot.py`, `training/qlora.py` exist; no read-only diagnostic. |
 | §12 Test matrix | partial | See Baseline. |
@@ -425,8 +434,9 @@ SHA-256 computed during the audit (nothing regenerated):
 | 3b | Reject, invalidate, expected_version, approval Idempotency-Key, append-only audit, fail-closed legacy proposals, migration 0003 (M2, rest) | **verified** |
 | 4 | Identity and authorization: roles/capabilities, workspaces, local personas, shared mode fail-closed, legacy routes secured (M3) | **verified locally** — 132 tests passed; live IdP unverified |
 | 5 | Cases, durable runs, worker with leases, two-tool gateway, mock provider and recovery (M4) | **verified locally** (mock only, 43 investigation tests after follow-up; owner review pending) |
-| 6 | Operator UI in `web/` (M5), Playwright, frontend checks | 6a and 6b locally verified, including response timing. Owner review and hosted CI pending. |
-| 7 | Provider integration hardening (M6) | not started |
+| 6 | Operator UI in `web/` (M5), Playwright, frontend checks | 6a and 6b verified locally through `77d0234`. Hosted CI pending. |
+| L2 | Nullable API fields and run attribution before Feature 7 | Verified locally. Type-only contract assertions remain in `web/api.ts`. |
+| 7 | Provider integration hardening (M6) | Verified locally with contract fakes, pending owner review. Migration 0007. |
 | 8 | Evaluation catalog and read-only QLoRA diagnostic (M7) | not started |
 | 9 | CI, container, recovery drills (M8) | Backend CI brought forward. Remaining work deferred. |
 | 10 | Handoff docs (M9) | not started |
@@ -1338,3 +1348,137 @@ Next safe action is owner review, including the new untracked test file.
 Live OIDC, hosted Linux CI and screen-reader speech were not tested. L2
 nullable fields and model attribution stay separate before provider work.
 Feature 7 remains on hold. No staging, commits or pushes.
+
+## 2026-12-19 — VS Code Copilot ignore hygiene
+
+- Expanded `.gitignore` for local editor/IDE state, OS metadata, temporary
+  files, logs, generic caches and Playwright/Vite report artifacts.
+- Kept source, tests, lockfiles, migrations, `.env.example` and shareable VS
+  Code `extensions.json`, `settings.json`, `tasks.json` and `launch.json`
+  visible. The real `web/response-body.spec.js` remains tracked.
+- Verified the expanded rules do not hide tracked files required for CI or
+  setup. No staging, commits or pushes.
+
+## 2026-12-19 — L2 model attribution and nullable API fields
+
+Base `77d0234` on main. The existing Copilot ignore changes remain separate.
+The owner authorized the next step toward Feature 7. L2 covers run identity
+and the console contract. No new provider, dependency or database migration.
+
+- `ops_agent/models.py`, `ops_agent/gateway.py` and `ops_agent/worker.py`
+  share the scripted model ID and the existing column limit. Scripted turns
+  report their own ID. The worker stores the latest valid report under its
+  lease and membership checks. Missing or invalid reports preserve an
+  earlier observation. The requested model remains unchanged.
+- `ops_agent/investigations.py` derives the run label from its stored provider.
+  `ops_agent/main.py` publishes the queue default through `/api/v1/console-config`.
+  The server still rejects client-supplied model IDs and non-mock providers.
+- `web/api.ts`, `web/main.tsx` and `web/style.css` separate the default from
+  run metadata, distinguish missing reports during and after a run, and
+  handle null or omitted review fields. `web/tsconfig.json` includes the
+  type-only nullable assertions in tracked `web/api.ts`.
+- `tests/test_integration.py` and `web/console.spec.js` exercise attribution
+  under delayed, missing, malformed, differing and oversized reports, lease
+  loss, revocation, recovery and restricted evidence. Documentation updated
+  in `AGENTS.md`, the build guide, README and both files in `docs/`.
+
+Verification from the project root
+
+- Reproduce with `./scripts/dev.ps1 verify` and `./scripts/dev.ps1 browser`.
+  Used the scripts' local database helper and the same Python gates from
+  temporary copies excluding the project .env. Ran the existing web
+  dependencies, current browser specs and built app against disposable
+  local PostgreSQL schemas. Backend **193 passed**, 0 failed, 0 skipped
+  in 115.33 s. Plain and mock scenarios each passed 3/3.
+- Edge passed seven database workflows, one synthetic attribution test
+  and 15 response ownership tests. These include active reload, concurrent
+  approval, lost response and single-refund checks. The distinct-reviewer
+  race remains a PostgreSQL test. The alternate provider is a browser
+  fixture only.
+- `npm.cmd --prefix web run build` passed. The compile-only additions left
+  all ten previously tested assets byte-identical. In memory, narrowing
+  four nullable fields broke type checks as expected. The seven Pydantic
+  response shapes checked separately were assignable to the client types.
+- A separate synthetic Edge check exercised all six run states, missing
+  default configuration and non-string activity reasons. Eight viewport
+  widths from 320 to 1440 px had no horizontal overflow. Fixed a wrapping
+  provider label and checked the final layout. Git whitespace checks passed.
+  Existing Starlette and Lucide warnings remain.
+
+Next safe action is owner review; no new untracked implementation file is
+required. Historical rows retain the older worker's assigned IDs. Verifying a
+model revision independently requires more than its reported name. Live
+OIDC, hosted Linux CI and live inference remain unverified. Feature 7
+provider integration follows review. No staging, commits or pushes.
+
+## 2026-12-19 — Feature 7, optional investigation providers
+
+The owner authorized Feature 7 after L2. Base `77d0234` includes 6b. Preserve
+the earlier working-tree changes and the Copilot correction that keeps the
+nullable contracts in `web/api.ts`. The new runtime and migration are
+untracked until the owner stages them.
+
+### Scope and decisions
+
+- `ops_agent/providers.py` uses the existing OpenAI and local request
+  builders with product prompt `investigation-v2`. Durable investigations
+  send a fixed request and a validated projection of scoped payment facts.
+  The independent CLI and evaluation prompt have not been replaced.
+- `ops_agent/settings.py`, `doctor.py`, `agent.py`, `local_model.py`,
+  `.env.example` and the CLI scripts cover explicit hosted enablement,
+  bounded settings, local model checks and loopback restrictions.
+  The hosted CLI, smoke check and live experiments require explicit
+  authorization and have separate usage limits.
+- `0007_run_providers.py`, `models.py`, `investigations.py`, `main.py`,
+  `worker.py` and `gateway.py` pin provider, model, requested revision and
+  prompt. Each external turn requires a committed reservation and permits
+  one outcome. A worker may resume after a committed list or reconcile a
+  linked proposal. An uncertain external request cannot be replayed.
+  The isolated data reset helper includes the new table.
+- The console shows available provider choices, an explicit billable-call
+  checkbox, requested revision, timings, usage and recovery hints. A
+  permission change or expired claim prevents a late result from writing
+  tool effects. Reviewer approval and eligibility remain backend-owned.
+- Budget defaults are ten hosted calls per rolling day per database and
+  two calls per investigation. This is a call-count ceiling. The limit
+  includes failed requests. One local inference reservation may be active
+  at a time. No dependencies were added.
+
+### Verification and self-review
+
+Reproduce from a configured checkout with `./scripts/dev.ps1 verify`
+and `./scripts/dev.ps1 browser`. Used their local database helper and
+Python gates from temporary source copies excluding the project .env,
+with the workspace web build, specs and existing dependencies.
+
+- Final backend run passed **232/232** in 72.97 s with no skips. Plain and
+  mock scenarios each passed 3/3. Covered upgrades and safe downgrade,
+  immutable targets and call records, synthetic-only scope, disabled
+  settings, malformed output, truncation, timeouts, redirects, stale
+  workers, mid-call revocation, budget contention, local slot contention,
+  off-list payments, different invoices and separate human approval.
+  A prior run had one teardown error after two settings overrides in a
+  test. Corrected fixture restoration and reran the full gate.
+- `npm.cmd --prefix web run build` passed. Edge passed eight PostgreSQL
+  workflows, two synthetic browser tests and 15 response ownership tests.
+  The local provider workflow held an in-memory HTTP reply through reload,
+  submitted a proposal through the real gateway, approved as a reviewer,
+  reloaded and matched the sole refund to the receipt and audit actor.
+  The full browser gate passed again after separating the proposal and
+  invoice labels. An additional synthetic local run captured the ignored
+  previews `web/preview/provider-case.png` and `web/preview/provider-mobile.png`.
+- Separate checks compared seven server serialization schemas with the
+  TypeScript types and caught a deliberately narrowed field in memory.
+  The final built UI had no page errors or horizontal overflow across
+  eight widths from 320 to 1440 px with synthetic provider states.
+  Existing Starlette and Lucide warnings remain.
+
+### Review boundary
+
+No live hosted or local inference, paid requests, hosted Actions or live
+OIDC verification. No training, held-out cases, external publishing or
+persistent demo migration. See [the upgrade steps](../README.md#investigation-providers).
+The owner reviews the combined working tree before Feature 8. Suggested
+commit boundaries are the earlier hygiene and L2 work, then the complete
+Feature 7 runtime, migration, tests, console and documentation together.
+No staging, commits or pushes.

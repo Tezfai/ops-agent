@@ -1,3 +1,4 @@
+import asyncio
 import json
 import uuid
 from types import SimpleNamespace
@@ -7,6 +8,10 @@ import httpx
 import pytest
 
 from ops_agent.agent import MAX_MODEL_CALLS, ModelFailure, ModelTurn, OpenAIModel, ToolCall, run_agent
+from ops_agent import agent, providers
+from ops_agent.demo import DEMO_CUSTOMER_ID, LOCAL_DEMO_WORKSPACE
+from ops_agent.errors import PolicyRefusal
+from ops_agent.settings import load_settings
 
 PAYMENT_ID = uuid.UUID("11111111-2222-4333-8444-555555555555")
 PROPOSAL_ID = uuid.UUID("22222222-2222-4333-8444-555555555555")
@@ -135,3 +140,50 @@ def test_hosted_model_requests_structured_decision_and_reports_usage():
     format_spec = model.client.responses.create.call_args.kwargs["text"]["format"]
     assert format_spec["type"] == "json_schema"
     assert format_spec["schema"]["required"] == ["decision", "message"]
+
+
+def test_hosted_cli_and_smoke_test_require_opt_in(monkeypatch, capsys):
+    from scripts import check_model
+
+    config = load_settings({"OPENAI_API_KEY": "synthetic-secret"}, dotenv_path=None)
+    monkeypatch.setattr(agent, "load_settings", lambda: config)
+    client = Mock(side_effect=AssertionError("No client before explicit authorization"))
+    monkeypatch.setattr(agent.openai, "OpenAI", client)
+    with pytest.raises(ModelFailure, match="ALLOW_HOSTED_CALLS"):
+        OpenAIModel()
+    assert check_model.main() == 1
+    error = capsys.readouterr().err
+    assert "ALLOW_HOSTED_CALLS" in error and "synthetic-secret" not in error
+    client.assert_not_called()
+
+
+def test_hosted_scope_and_total_request_timeout():
+    config = load_settings({"APP_ENV": "test", "MODEL_PROVIDER": "openai",
+                            "ALLOW_HOSTED_CALLS": "true", "OPENAI_API_KEY": "synthetic-secret"}, dotenv_path=None)
+    for workspace, customer in (("other", DEMO_CUSTOMER_ID), (LOCAL_DEMO_WORKSPACE, uuid.uuid4())):
+        with pytest.raises(PolicyRefusal, match="synthetic"):
+            providers.resolve(config, "openai", workspace, customer)
+    target = providers.resolve(config, "openai", LOCAL_DEMO_WORKSPACE, DEMO_CUSTOMER_ID)
+    with pytest.raises(providers.ProviderFailure, match="provider_disabled"):
+        providers.invoke(target, [], config, 1)
+
+    async def stalled(request):
+        await asyncio.sleep(10)
+        raise AssertionError("A stalled request must time out")
+
+    with pytest.raises(providers.ProviderFailure, match="provider_timeout"):
+        providers.invoke(target, [], config, 0.05, httpx.MockTransport(stalled))
+
+
+@pytest.mark.parametrize("envelope,reason", [
+    ({"status": "incomplete", "incomplete_details": {"reason": "max_output_tokens"}}, "provider_truncated"),
+    ({"status": "failed", "error": {"message": "secret"}}, "provider_failure"),
+    ({"status": "completed", "output": [{"type": "message", "role": "assistant",
+                                        "content": [{"type": "refusal", "refusal": "secret"}]}]}, "provider_refused"),
+    ({"status": "completed", "output": [{"type": "function_call"}, {"type": "message"}]}, "malformed_response"),
+    ({"status": "completed", "output": [{"type": "reasoning", "summary": "secret"}]}, "malformed_response"),
+])
+def test_hosted_incomplete_or_untrusted_outputs(envelope, reason):
+    with pytest.raises(providers.ProviderFailure) as failure:
+        providers.decode("openai", envelope)
+    assert str(failure.value) == reason

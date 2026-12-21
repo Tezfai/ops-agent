@@ -1,5 +1,6 @@
 import base64
 import hashlib
+import json
 import os
 import time
 import uuid
@@ -21,7 +22,7 @@ from sqlalchemy import event, func, inspect, select, text
 from sqlalchemy.exc import DBAPIError, IntegrityError, SQLAlchemyError
 from sqlalchemy.orm import Session, sessionmaker
 
-from ops_agent import investigations, worker
+from ops_agent import investigations, providers, worker
 from ops_agent.agent import ModelTurn, ToolCall
 from ops_agent.gateway import ScriptedModel
 from ops_agent.actors import SESSION_COOKIE
@@ -33,9 +34,9 @@ from ops_agent.models import (
     AuditEvent, Customer, IdempotencyKey, Invoice, LoginSession, Membership, Payment, Refund, RefundProposal, Workspace,
 )
 from ops_agent.seed import seed
-from ops_agent.settings import SettingsError
+from ops_agent.settings import Secret, SettingsError
 
-HEAD = "0006_run_integrity"
+HEAD = "0007_run_providers"
 ANALYST = {"X-Demo-Persona": "analyst"}
 LOCAL_REVIEW = {"X-Demo-Persona": "reviewer"}
 ROOT = Path(__file__).resolve().parent.parent
@@ -76,7 +77,7 @@ def clear_data(database):
     engine, _ = database
     with Session(engine) as session, session.begin():
         # audit_events is append-only (row DELETE is blocked); TRUNCATE is the test reset.
-        session.execute(text("TRUNCATE audit_events, idempotency_keys, tool_events, runs, cases"))
+        session.execute(text("TRUNCATE audit_events, idempotency_keys, tool_events, provider_calls, runs, cases"))
         for model in (Refund, RefundProposal, Payment, Invoice, Customer, LoginSession, Membership):
             session.query(model).delete()
         session.query(Workspace).filter(Workspace.id != "local-demo").delete()
@@ -1183,12 +1184,18 @@ def start_case(browser, headers=None):
 def test_run_positive_and_human_review(database, client):
     engine, config = database
     path, url = start_case(client, ANALYST)
-    assert client.get(url).json()["state"] == "queued"
+    queued = client.get(url).json()
+    assert queued["state"] == "queued" and queued["observed_model"] is None
+    assert client.get("/api/v1/console-config").json()["default_provider"] == queued["provider"] == "mock"
+    assert queued["label"] == "Simulation · scripted model"
+    assert (queued["requested_model"], queued["prompt_version"]) == ("scripted-v1", "investigation-v1")
+    assert queued["decision"] is queued["decision_reason"] is queued["error_code"] is None
     assert client.post(path + "/runs", headers=ANALYST, json={}).json()["status_url"] == url
     assert client.get(path).json()["state"] == "investigating"
     assert worker.work_once(engine, app.state.settings)
     data = client.get(url).json()
     assert (data["state"], data["decision"], data["initiated_by"]) == ("completed", "proposed", "local-demo:analyst")
+    assert data["observed_model"] == data["requested_model"] == "scripted-v1"
     assert [e["outcome"] for e in data["events"]] == ["ok", "created"]
     assert pending_count(engine) == 1 and refund_count(engine) == 0
     assert client.post(path + "/runs", headers=ANALYST, json={}).status_code == 409
@@ -1245,13 +1252,371 @@ def test_run_workspace_revocation(database, shared):
     assert analyst.get(url).status_code == 403
     data = shared("r").get(url).json()
     assert data["error_code"] == "access_revoked" and data["events"] == []
+    assert data["observed_model"] is None
     assert pending_count(engine) == refund_count(engine) == 0
+
+
+@pytest.mark.parametrize("first,second,expected", [
+    (None, None, None),
+    ("mock-a", "org/mock-b:1.2", "org/mock-b:1.2"),
+    ("mock-a", None, "mock-a"),
+    (None, "m" * 50, "m" * 50),
+    ("m" * 51, "https://example.invalid/model", None),
+    ("invalid\x00id", 42, None),
+])
+def test_run_model_reports(database, client, first, second, expected):
+    engine, _ = database
+    _, url = start_case(client, ANALYST)
+
+    class ReportingModel(ScriptedModel):
+        def next_turn(self, history):
+            return replace(super().next_turn(history), reported_model=first if len(history) == 1 else second)
+
+    assert worker.work_once(engine, app.state.settings, ReportingModel())
+    data = client.get(url).json()
+    assert data["state"] == "completed" and data["decision"] == "proposed"
+    assert data["provider"] == "mock" and data["requested_model"] == "scripted-v1"
+    assert data["observed_model"] == expected
+    assert pending_count(engine) == 1 and refund_count(engine) == 0
+
+
+def test_run_provider_labels():
+    assert investigations.provider_label("local") == "Local model"
+    assert investigations.provider_label("openai") == "OpenAI"
+    assert investigations.provider_label("unrecognized") == "Unknown provider"
+
+
+def configure_provider(monkeypatch, name, **overrides):
+    config = replace(app.state.settings, model_provider=name, small_model="synthetic-local",
+                     small_model_revision="sha256:" + "a" * 64, small_model_max_tokens=256,
+                     small_model_base_url="http://127.0.0.1:11434/v1",
+                     openai_api_key=Secret("test-key-never-log"), openai_model="synthetic-hosted",
+                     allow_hosted_calls=True)
+    config = replace(config, **overrides)
+    # Starlette proxies attributes. Restore the backing entry even when this
+    # test replaces it more than once.
+    monkeypatch.setitem(app.state._state, "settings", config)
+    return config
+
+
+def provider_case(client, name):
+    created = client.post(CASES, json=REPORT, headers=ANALYST)
+    assert created.status_code == 201
+    path = CASES + "/" + created.json()["id"]
+    response = client.post(path + "/runs", json={"provider": name}, headers=ANALYST)
+    assert response.status_code == 202
+    return path, response.json()["status_url"]
+
+
+def wire_reply(provider, tool=None, arguments="{}", content=None, identifier="list", usage=None):
+    data = {"model": "reported-v3", "usage": usage}
+    if provider == "local":
+        message = {"role": "assistant", "content": content}
+        if tool:
+            message["tool_calls"] = [{"id": identifier, "type": "function",
+                                      "function": {"name": tool, "arguments": arguments}}]
+        data["choices"] = [{"finish_reason": "tool_calls" if tool else "stop", "message": message}]
+    else:
+        output = ({"type": "function_call", "call_id": identifier, "name": tool, "arguments": arguments}
+                  if tool else {"type": "message", "role": "assistant",
+                                "content": [{"type": "output_text", "text": content}]})
+        data.update(status="completed", output=[output])
+    return httpx.Response(200, json=data)
+
+
+@pytest.mark.parametrize("name", ["local", "openai"])
+def test_external_provider_end_to_end(database, client, monkeypatch, name):
+    engine, _ = database
+    config = configure_provider(monkeypatch, name)
+    monkeypatch.setenv("OPENAI_BASE_URL", "https://unused.invalid")
+    monkeypatch.setenv("OPENAI_CUSTOM_HEADERS", "x-unwanted: do-not-send")
+    path, url = provider_case(client, name)
+    assert client.get("/api/v1/console-config").json()["default_provider"] == name
+    assert client.post(path + "/runs", json={"provider": name}, headers=ANALYST).json()["status_url"] == url
+    assert client.post(path + "/runs", json={"provider": "mock"}, headers=ANALYST).status_code == 409
+    before = client.get(url).json()
+    assert (before["provider"], before["prompt_version"], before["provider_calls"]) == (name, "investigation-v2", [])
+    assert before["requested_revision"] == (config.small_model_revision if name == "local" else None)
+    assert before["requested_model"] == (config.small_model if name == "local" else config.openai_model)
+    deadline = datetime.fromisoformat(before["deadline"]) - datetime.fromisoformat(before["created_at"])
+    assert abs(deadline.total_seconds() - (180 if name == "local" else 90)) < 1
+    requests = []
+    target = str(demo_id("duplicate-payment"))
+
+    def respond(request):
+        requests.append(request)
+        if len(requests) == 1:
+            return wire_reply(name, "list_payments")
+        usage = ({"prompt_tokens": 40, "completion_tokens": 9} if name == "local"
+                 else {"input_tokens": 40, "output_tokens": 9})
+        return wire_reply(name, "propose_refund", json.dumps({"payment_id": target}), identifier="propose", usage=usage)
+
+    assert worker.work_once(engine, config, transport=httpx.MockTransport(respond))
+    result = client.get(url).json()
+    assert (result["state"], result["decision"], result["observed_model"]) == ("completed", "proposed", "reported-v3")
+    assert result["requested_model"] == before["requested_model"]
+    assert len(requests) == 2
+    for req in requests:
+        assert not req.headers.get("x-unwanted") and not req.headers.get("cookie")
+        assert REPORT["request"].encode() not in req.content and b"test-key-never-log" not in req.content
+        assert b"payment_method" not in req.content and str(DEMO_CUSTOMER_ID).encode() not in req.content
+        assert b"local-demo:analyst" not in req.content and b"approve_refund" not in req.content
+        body = json.loads(req.content)
+        assert body["model"] == result["requested_model"]
+        assert [tool.get("function", tool)["name"] for tool in body["tools"]] == ["list_payments", "propose_refund"]
+        if name == "local":
+            assert str(req.url) == config.small_model_base_url + "/chat/completions"
+            assert "authorization" not in req.headers and body["max_tokens"] == 256
+            assert body["messages"][0]["content"] == providers.INSTRUCTIONS
+        else:
+            assert str(req.url) == "https://api.openai.com/v1/responses"
+            assert req.headers["authorization"] == "Bearer test-key-never-log"
+            assert body["instructions"] == providers.INSTRUCTIONS and body["store"] is False
+            assert body["max_output_tokens"] == 500 and body["parallel_tool_calls"] is False
+            assert body["text"]["format"]["schema"]["required"] == ["decision", "reason"]
+    assert target.encode() not in requests[0].content
+    second = json.loads(requests[1].content)
+    output = (second["messages"][-1]["content"] if name == "local" else second["input"][-1]["output"])
+    facts = json.loads(output)
+    assert facts["complete"] and target in {p["id"] for p in facts["payments"]}
+    first_call, last_call = result["provider_calls"]
+    assert first_call["duration_ms"] >= 0 and first_call["input_tokens"] is first_call["output_tokens"] is None
+    assert (last_call["input_tokens"], last_call["output_tokens"]) == (40, 9)
+    assert last_call["finish_reason"] == ("tool_calls" if name == "local" else "completed")
+    assert pending_count(engine) == 1 and refund_count(engine) == 0
+    assert approve(client, result["proposal_id"]).status_code == 200
+    assert refund_count(engine) == 1 and client.get(url).json() == result
+    assert not worker.work_once(engine, config) and len(requests) == 2
+    for sql in ("UPDATE provider_calls SET input_tokens=0",
+                "UPDATE provider_calls SET reserved_at=now() - interval '1 week'",
+                "DELETE FROM provider_calls"):
+        with pytest.raises(DBAPIError, match="Provider"), engine.begin() as conn:
+            conn.execute(text(sql))
+    assert client.get(url).json() == result
+
+
+@pytest.mark.parametrize("name,reply,decision,reason", [
+    ("local", '{"decision":"no_refund","reason":null}', "no_refund", None),
+    ("openai", '{"decision":"clarify","reason":"missing_evidence"}', "clarify", "missing_evidence"),
+    ("openai", '{"decision":"proposed"}', None, "malformed_response"),
+    ("local", '{"decision":"no_refund","message":"untrusted"}', None, "malformed_response"),
+])
+def test_external_decisions(database, client, monkeypatch, name, reply, decision, reason):
+    engine, _ = database
+    config = configure_provider(monkeypatch, name)
+    _, url = provider_case(client, name)
+    responses = iter([wire_reply(name, "list_payments"), wire_reply(name, content=reply)])
+    assert worker.work_once(engine, config, transport=httpx.MockTransport(lambda _: next(responses)))
+    result = client.get(url).json()
+    assert result["decision"] == decision and (result["error_code"] or result["decision_reason"]) == reason
+    assert result["state"] == ("completed" if decision else "failed")
+    assert pending_count(engine) == refund_count(engine) == 0
+
+
+@pytest.mark.parametrize("failure,reason", [
+    ("redirect", "provider_failure"), ("timeout", "provider_timeout"), ("outage", "provider_failure"),
+    ("truncated", "provider_truncated"), ("mixed", "malformed_response"), ("oversize", "provider_response_too_large"),
+    ("approval", "unknown_tool"), ("malformed", "malformed_response"),
+])
+def test_provider_errors_have_no_fallback_or_sensitive_output(database, client, monkeypatch, caplog, failure, reason):
+    engine, _ = database
+    config = configure_provider(monkeypatch, "local")
+    _, url = start_case(client, ANALYST)
+    calls = []
+
+    def respond(request):
+        calls.append(request)
+        if failure == "redirect":
+            return httpx.Response(307, headers={"location": "https://unused.invalid/private-canary"})
+        if failure == "timeout":
+            raise httpx.ReadTimeout("private-canary")
+        if failure == "outage":
+            return httpx.Response(500, text="private-canary")
+        if failure == "truncated":
+            return httpx.Response(200, json={"choices": [{"finish_reason": "length"}]})
+        if failure == "mixed":
+            return wire_reply("local", "list_payments", content="private-canary")
+        if failure == "oversize":
+            return httpx.Response(200, content=b"x" * 131073)
+        if failure == "approval":
+            return wire_reply("local", "approve_refund", identifier="private-canary")
+        return httpx.Response(200, text="private-canary")
+
+    assert worker.work_once(engine, config, transport=httpx.MockTransport(respond))
+    response = client.get(url)
+    data = response.json()
+    assert data["state"] == ("timed_out" if failure == "timeout" else "failed")
+    assert data["error_code"] == reason and data["decision"] is None
+    assert len(calls) == len(data["provider_calls"]) == 1
+    assert pending_count(engine) == refund_count(engine) == 0
+    with engine.connect() as conn:
+        records = conn.scalar(text("SELECT json_agg(t)::text FROM tool_events t")) or ""
+    assert "private-canary" not in response.text + caplog.text + records
+
+
+def test_provider_selection_and_worker_drift(database, client, monkeypatch):
+    engine, _ = database
+    config = configure_provider(monkeypatch, "openai", openai_api_key=Secret(""))
+    path = CASES + "/" + client.post(CASES, json=REPORT, headers=ANALYST).json()["id"]
+    assert "providers" not in client.get(path).json()
+    options = client.get(path, headers=ANALYST).json()["providers"]
+    hosted, = [opt for opt in options if opt["name"] == "openai"]
+    assert not hosted["available"] and "OPENAI_API_KEY" in hosted["reason"]
+    denied = client.post(path + "/runs", json={"provider": "openai"}, headers=ANALYST)
+    assert denied.status_code == 503 and "OPENAI_API_KEY" in denied.json()["detail"]
+    config = configure_provider(monkeypatch, "openai")
+    assert client.post(path + "/runs", json={}, headers=ANALYST).json()["reason"] == "hosted_opt_in_required"
+    for key in ("model", "base_url", "revision", "api_key", "instructions"):
+        r = client.post(path + "/runs", json={"provider": "openai", key: "private-canary"}, headers=ANALYST)
+        assert r.status_code == 422 and "private-canary" not in r.text
+    url = client.post(path + "/runs", json={"provider": "openai"}, headers=ANALYST).json()["status_url"]
+    assert worker.work_once(engine, replace(config, openai_model="other"))
+    run = client.get(url).json()
+    assert run["error_code"] == "provider_config_changed" and run["provider_calls"] == []
+    mock = client.post(path + "/runs", json={"provider": "mock"}, headers=ANALYST)
+    assert worker.work_once(engine, config)
+    assert client.get(mock.json()["status_url"]).json()["observed_model"] == "scripted-v1"
+
+
+def test_hosted_rolling_budget_and_restart(database, client, monkeypatch):
+    engine, _ = database
+    config = configure_provider(monkeypatch, "openai", hosted_daily_call_limit=1)
+    _, url = provider_case(client, "openai")
+    _, other = provider_case(client, "openai")
+    calls = []
+
+    def lose_worker(request):
+        calls.append(request)
+        with engine.begin() as conn:
+            conn.execute(text("UPDATE runs SET lease_until=now() WHERE state='running'"))
+        return wire_reply("openai", "list_payments")
+
+    transport = httpx.MockTransport(lose_worker)
+    assert worker.work_once(engine, config, transport=transport)
+    assert client.get(url).json()["state"] == "running"
+    assert worker.work_once(engine, config, transport=transport)
+    assert client.get(url).json()["error_code"] == "provider_response_unknown"
+    assert worker.work_once(engine, config, transport=transport)
+    assert client.get(other).json()["error_code"] == "provider_budget_exhausted"
+    assert len(calls) == 1 and pending_count(engine) == refund_count(engine) == 0
+
+
+@pytest.mark.parametrize("name", ["local", "openai"])
+def test_two_workers_share_inference_capacity(database, client, monkeypatch, name):
+    engine, _ = database
+    config = configure_provider(monkeypatch, name, hosted_daily_call_limit=1)
+    _, first = provider_case(client, name)
+    _, second = provider_case(client, name)
+    started, release = Event(), Event()
+    requests = []
+
+    def waiting(request):
+        requests.append(request)
+        started.set()
+        release.wait(10)
+        return httpx.Response(503)
+
+    transport = httpx.MockTransport(waiting)
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        busy = pool.submit(worker.work_once, engine, config, transport=transport)
+        try:
+            assert started.wait(10)
+            # A second connection sees the reservation while the first HTTP call is in flight.
+            reserved, = client.get(first).json()["provider_calls"]
+            assert reserved["finish_reason"] is reserved["duration_ms"] is None
+            assert worker.work_once(engine, config, transport=transport)
+            result = client.get(second).json()
+            assert not result["provider_calls"] and len(requests) == 1
+            if name == "openai":
+                assert result["error_code"] == "provider_budget_exhausted"
+            else:
+                assert result["state"] == "running" and result["error_code"] is None
+        finally:
+            release.set()
+        assert busy.result(timeout=10)
+    assert client.get(first).json()["error_code"] == "provider_failure"
+    if name == "local":
+        with engine.begin() as conn:
+            conn.execute(text("UPDATE runs SET lease_until=now() WHERE state='running'"))
+        assert worker.work_once(engine, config, transport=transport)
+        assert client.get(second).json()["error_code"] == "provider_failure"
+        assert len(requests) == 2
+    assert pending_count(engine) == refund_count(engine) == 0
+
+
+@pytest.mark.parametrize("target,error", [("legitimate-payment-a", "policy_refused"),
+                                          ("not-listed", "unseen_payment")])
+def test_hosted_gateway_rejects_unconfirmed_proposals(database, client, monkeypatch, target, error):
+    engine, _ = database
+    config = configure_provider(monkeypatch, "openai")
+    _, url = provider_case(client, "openai")
+    responses = iter([
+        wire_reply("openai", "list_payments"),
+        wire_reply("openai", "propose_refund", json.dumps({"payment_id": str(demo_id(target))}), identifier="two"),
+    ])
+    assert worker.work_once(engine, config, transport=httpx.MockTransport(lambda _: next(responses)))
+    run = client.get(url).json()
+    assert run["state"] == "failed" and run["error_code"] == error
+    assert len(run["provider_calls"]) == 2 and not run["decision"] and not run["proposal_id"]
+    assert pending_count(engine) == refund_count(engine) == 0
+
+
+def test_shared_revocation_during_inference_discards_response(database, shared, monkeypatch):
+    engine, _ = database
+    analyst, reviewer = shared("a"), shared("r")
+    config = configure_provider(monkeypatch, "local")
+    _, url = start_case(analyst)
+
+    def revoke(request):
+        with Session(engine) as session, session.begin():
+            session.delete(session.get_one(Membership, (ISSUER, "a", "local-demo")))
+        return wire_reply("local", "list_payments")
+
+    assert worker.work_once(engine, config, transport=httpx.MockTransport(revoke))
+    result = reviewer.get(url).json()
+    assert result["error_code"] == "access_revoked" and result["events"] == []
+    assert result["observed_model"] is None and result["provider_calls"][0]["finish_reason"] is None
+    assert pending_count(engine) == refund_count(engine) == 0
+
+
+def test_provider_migration_preserves_mock_and_protects_new_history(database, client, monkeypatch):
+    engine, config = database
+    _, old = start_case(client, ANALYST)
+    assert worker.work_once(engine, app.state.settings)
+    before = client.get(old).json()
+    migrate(engine, config, "0006_run_integrity")
+    migrate(engine, config, "head")
+    assert client.get(old).json() == before
+    configure_provider(monkeypatch, "local")
+    _, url = provider_case(client, "local")
+    run_id = client.get(url).json()["id"]
+    with pytest.raises(DBAPIError, match="immutable"), engine.begin() as conn:
+        conn.execute(text("UPDATE runs SET requested_model='retarget' WHERE id=:id"), {"id": run_id})
+    with pytest.raises(MigrationBlocked, match="provider history"):
+        migrate(engine, config, "0006_run_integrity")
+    assert client.get(url).json()["requested_revision"] == app.state.settings.small_model_revision
+
+
+def test_malformed_first_turn_has_no_observed_model(database, client):
+    engine, _ = database
+    _, url = start_case(client, ANALYST)
+
+    class BrokenModel:
+        def next_turn(self, history):
+            return {"reported_model": "not-a-model-turn"}
+
+    assert worker.work_once(engine, app.state.settings, BrokenModel())
+    run = client.get(url).json()
+    assert run["state"] == "failed" and run["error_code"] == "malformed_response"
+    assert run["observed_model"] is None and run["events"] == []
 
 
 def test_run_permission_and_paging(database, client):
     assert client.post(CASES, json=REPORT).status_code == 403
     path, url = start_case(client, ANALYST)
-    assert client.post(path + "/runs", json={"provider": "hosted"}, headers=ANALYST).status_code == 422
+    for provider in ("hosted", "local", "openai"):
+        assert client.post(path + "/runs", json={"provider": provider}, headers=ANALYST).status_code == 422
+    assert client.post(path + "/runs", json={"requested_model": "other"}, headers=ANALYST).status_code == 422
     assert client.post(path + "/runs", json={}, headers={"X-Demo-Persona": "worker"}).status_code == 403
     assert client.get(url, headers={"X-Demo-Persona": "auditor"}).status_code == 403
     start_case(client, ANALYST)
@@ -1292,6 +1657,7 @@ def test_run_bad_output(database, client, turn, code):
     data = client.get(url).json()
     assert data["state"] == ("timed_out" if turn is None else "failed")
     assert data["error_code"] == code and data["decision"] is None
+    assert data["observed_model"] == "scripted-v1"  # First turn was committed before the failure.
     if code == "policy_refused":
         assert data["events"][-1]["reason"] == "no_matching_earlier_capture"
     assert pending_count(engine) == refund_count(engine) == 0
@@ -1314,7 +1680,8 @@ def test_run_lost_lease_during_inference(database, client):
     model = Steal()
     with pytest.raises(worker.LostLease):
         worker.execute(engine, old, model, app.state.settings)
-    assert client.get(url).json()["events"] == []
+    running = client.get(url).json()
+    assert running["events"] == [] and running["observed_model"] is None
     worker.execute(engine, model.new, ScriptedModel(), app.state.settings)
     assert pending_count(engine) == 1 and refund_count(engine) == 0
 
@@ -1359,6 +1726,7 @@ worker.work_once(engine, worker.load_settings())
     assert worker.work_once(engine, app.state.settings)
     after = client.get(url).json()
     assert after["state"] == "completed" and after["proposal_id"] == before["proposal_id"]
+    assert after["observed_model"] == before["observed_model"] == "scripted-v1"
     assert after["events"] == before["events"] and not worker.work_once(engine, app.state.settings)
     actions = [e["action"] for e in client.get(path + "/events").json()["items"]]
     assert actions.count("proposal_created") == actions.count("propose_refund") == 1
@@ -1395,6 +1763,7 @@ def test_run_deadline_expired_in_queue(database, client):
     run = client.get(url).json()
     assert run["state"] == "timed_out" and run["error_code"] == "deadline_exceeded"
     assert run["events"] == [] and run["decision"] is None
+    assert run["observed_model"] is None
 
 
 def test_run_revoked_between_list_and_proposal(database, shared):
@@ -1408,11 +1777,13 @@ def test_run_revoked_between_list_and_proposal(database, shared):
                 with Session(engine) as session, session.begin():
                     session.execute(text("SET LOCAL lock_timeout='1s'"))
                     session.get_one(Membership, (ISSUER, "a", "local-demo")).role = "reviewer"
+                return replace(super().next_turn(history), reported_model="after-revocation")
             return super().next_turn(history)
 
     assert worker.work_once(engine, app.state.settings, Revoke())
     run = analyst.get(url).json()
     assert run["error_code"] == "access_revoked" and len(run["events"]) == 1
+    assert run["observed_model"] == "scripted-v1"
     assert pending_count(engine) == refund_count(engine) == 0
 
 

@@ -57,9 +57,22 @@ async function fits(page) {
     ),
   ).toBe(true);
 }
+async function expectRunSource(panel, requested, reported, prompt, actor, revision) {
+  await expect(panel.locator("dt, dd")).toHaveText([
+    "Requested model", requested,
+    ...(revision ? ["Requested revision", revision] : []),
+    "Last reported model", reported,
+    "Prompt version", prompt,
+    "Initiated by", actor,
+  ]);
+}
+
 test(scenario, async ({ page, browser }) => {
+  const local = scenario === "local";
+  const source = local ? "local" : "mock";
   await page.goto(url + "/console/");
   await expect(page.getByText("No cases yet")).toBeVisible();
+  await expect(page.locator(".meta")).toContainText("Default provider · " + source);
   await fits(page);
   if (scenario === "duplicate") {
     await button(page, "New case").press("Enter");
@@ -88,10 +101,20 @@ test(scenario, async ({ page, browser }) => {
     (req) => req.method() === "POST" && req.url().endsWith("/cases"),
   );
   await button(page, "Create case").click();
+  const investigation = page.locator(".investigation");
+  await expect(investigation).toContainText("Ready to investigate");
+  await expect(investigation.locator("dl")).toHaveCount(0);
+  const provider = page.getByLabel("Investigation provider");
+  await expect(provider).toHaveValue(source);
+  const localOption = provider.locator('option[value="local"]');
+  if (local) await expect(localOption).toBeEnabled();
+  else await expect(localOption).toBeDisabled();
+  await expect(provider.locator('option[value="openai"]')).toBeDisabled();
   const enqueue = page.waitForResponse(
     (res) => res.url().endsWith("/runs") && res.status() === 202,
   );
   await button(page, "Investigate").press("Enter");
+  expect((await enqueue).request().postDataJSON()).toEqual({ provider: source });
   await expect(page.getByText("Investigating", { exact: true })).toBeVisible();
   const detail = page.url();
   const api = url + "/api/v1";
@@ -110,6 +133,15 @@ test(scenario, async ({ page, browser }) => {
     .toBe("running");
   await page.reload();
   await expect(page.getByRole("heading", { name: "Running" })).toBeVisible();
+  await expect(investigation).toContainText(local ? "Local model" : "Simulation · scripted model");
+  await expectRunSource(
+    investigation,
+    local ? "fixture-local" : "scripted-v1",
+    "Not yet reported",
+    local ? "investigation-v2" : "investigation-v1",
+    "local-demo:analyst",
+    local ? "fixture-v1" : null,
+  );
   expect((await get("/cases/" + id)).latest_run_id).toBe(before.latest_run_id);
   writeFileSync(process.env.RELEASE_SIGNAL, "", { flag: "wx" });
   await expect(page.getByText("Completed", { exact: true })).toBeVisible({
@@ -117,6 +149,14 @@ test(scenario, async ({ page, browser }) => {
   });
   const after = await get("/cases/" + id);
   expect(after.latest_run_id).toBe(before.latest_run_id);
+  await expectRunSource(
+    investigation,
+    local ? "fixture-local" : "scripted-v1",
+    local ? "reported-local" : "scripted-v1",
+    local ? "investigation-v2" : "investigation-v1",
+    "local-demo:analyst",
+    local ? "fixture-v1" : null,
+  );
   expect(await get("/refunds")).toHaveLength(0);
   await expect(page.locator(".comparison")).toContainText(
     scenario === "separate" ? "2 different invoices" : "Same invoice",
@@ -130,6 +170,9 @@ test(scenario, async ({ page, browser }) => {
     await page.screenshot({ path: "preview/case.png", fullPage: true });
   }
   await page.setViewportSize({ width: 390, height: 844 });
+  await expect(page.locator(".mobileModel")).toContainText(
+    "Default provider · " + source,
+  );
   await fits(page);
   if (scenario === "duplicate" && !process.env.CI) {
     await page.screenshot({ path: "preview/mobile.png", fullPage: true });
@@ -215,7 +258,25 @@ test(scenario, async ({ page, browser }) => {
     });
     expect(await get("/refunds")).toEqual([receipt]);
   }
-  if (scenario === "race") {
+  if (local) {
+    await investigation.getByText("Model calls (2)").click();
+    await expect(investigation.getByText(/Input tokens 120/)).toHaveCount(2);
+    await expect(page.locator("article.target")).toContainText(
+      "Proposal target · Target invoice",
+    );
+    if (!process.env.CI) {
+      await page.screenshot({ path: "preview/provider-mobile.png", fullPage: true });
+      await page.setViewportSize({ width: 1440, height: 900 });
+      await page.screenshot({ path: "preview/provider-case.png", fullPage: true });
+    }
+    await button(r, "Approve").click();
+    const approved = r.waitForResponse(endpoint);
+    await button(r, "Confirm approve").click();
+    const receipt = await (await approved).json();
+    await r.reload();
+    await expect(r.locator(".receipt")).toContainText("CAD 29.00");
+    await verifyCommitted(receipt);
+  } else if (scenario === "race") {
     const other = await reviewer();
     const responses = await Promise.all(
       [r, other].map(async (view) => {
@@ -557,8 +618,18 @@ test(scenario, async ({ page, browser }) => {
     fixture.review_actions = ["approve", "reject"];
     await shared.goto(reviewURL);
     await expect(shared.getByText(/Approval unavailable/)).toBeVisible();
+    await expect(shared.locator(".meta")).not.toContainText("mock");
     await expect(button(shared, "Approve")).toHaveCount(0);
     await expect(button(shared, "Reject")).toBeEnabled();
+    fixture.case_ids = null;
+    fixture.invoice_id = null;
+    fixture.created_by = null;
+    await shared.reload();
+    await expect(shared.getByText("Unknown", { exact: true })).toBeVisible();
+    await expect(button(shared, "Approve")).toHaveCount(0);
+    await expect(button(shared, "Reject")).toBeEnabled();
+    fixture.created_by = original.created_by;
+    fixture.invoice_id = original.invoice_id;
     fixture.case_ids = [id];
     fixture.stale_reason = "proposal_stale";
     fixture.review_actions = ["reject", "invalidate"];
@@ -983,3 +1054,142 @@ test(scenario, async ({ page, browser }) => {
     await shared.close();
   }
 });
+
+if (scenario === "separate") {
+  test("disabled providers and explicit hosted confirmation", async ({ page }) => {
+    const api = url + "/api/v1";
+    const id = "33333333-3333-4333-8333-333333333333";
+    let enabled = false;
+    const posts = [];
+    await page.route(api + "/console-config", (route) =>
+      route.fulfill({ json: { demo: true, default_provider: "openai" } }),
+    );
+    await page.route(api + "/cases/" + id, (route) =>
+      route.fulfill({
+        json: {
+          id,
+          customer_alias: "Synthetic",
+          request: "Check two charges",
+          state: "open",
+          created_at: "2026-12-19T10:00:00Z",
+          evidence: [],
+          can_investigate: true,
+          providers: [
+            { name: "mock", label: "Simulation", available: true, model: "scripted-v1" },
+            { name: "openai", label: "OpenAI", available: enabled,
+              model: enabled ? "synthetic-hosted" : null,
+              reason: enabled ? null : "Set OPENAI_API_KEY first." },
+          ],
+        },
+      }),
+    );
+    await page.route(api + "/cases/" + id + "/events?*", (route) =>
+      route.fulfill({ json: { items: [], next_cursor: null } }),
+    );
+    await page.route(api + "/cases/" + id + "/runs", (route) => {
+      posts.push(route.request().postDataJSON());
+      return route.fulfill({ status: 503, json: { detail: "Provider unavailable" } });
+    });
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.goto(url + "/console/#cases/" + id);
+    const select = page.getByLabel("Investigation provider");
+    const submit = button(page, "Investigate");
+    await expect(page.getByRole("alert")).toContainText("OPENAI_API_KEY");
+    await expect(submit).toBeDisabled();
+    await select.selectOption("mock");
+    await expect(submit).toBeEnabled();
+    enabled = true;
+    await page.reload();
+    const consent = page.getByRole("checkbox", { name: /billable OpenAI/ });
+    await expect(consent).not.toBeChecked();
+    await expect(submit).toBeDisabled();
+    await consent.check();
+    await select.selectOption("mock");
+    await select.selectOption("openai");
+    await expect(submit).toBeDisabled();
+    await consent.check();
+    await fits(page);
+    await submit.click();
+    await expect(page.getByRole("alert")).toContainText("Provider unavailable");
+    await expect(consent).not.toBeChecked();
+    await expect(submit).toBeDisabled();
+    expect(posts).toEqual([{ provider: "openai" }]);
+  });
+
+  test("run attribution is independent of console defaults", async ({ page }) => {
+    const api = url + "/api/v1";
+    const id = "11111111-1111-4111-8111-111111111111";
+    const runId = "22222222-2222-4222-8222-222222222222";
+    const stamp = "2026-12-18T15:00:00Z";
+    const run = {
+      id: runId,
+      provider: "local",
+      label: "Local model",
+      requested_model: "demo-model",
+      observed_model: null,
+      prompt_version: "prompt-v2",
+      initiated_by: "another-analyst",
+      state: "failed",
+      error_code: "provider_failure",
+      provider_calls: [
+        { step: 1, finish_reason: "tool_calls", duration_ms: 42, input_tokens: 0, output_tokens: null },
+        { step: 2, finish_reason: null, duration_ms: null, input_tokens: null, output_tokens: null },
+      ],
+      decision: null,
+      decision_reason: null,
+      events: [],
+    };
+    await page.route(api + "/cases/" + id, (route) =>
+      route.fulfill({
+        json: {
+          id,
+          customer_alias: "Synthetic",
+          request: "Two charges",
+          state: "open",
+          created_at: stamp,
+          latest_run_id: runId,
+          latest_run_state: run.state,
+          evidence: [],
+          can_investigate: true,
+        },
+      }),
+    );
+    await page.route(api + "/cases/" + id + "/events?*", (route) =>
+      route.fulfill({ json: { items: [], next_cursor: null } }),
+    );
+    await page.route(api + "/runs/" + runId, (route) =>
+      route.fulfill({ json: run }),
+    );
+    await page.goto(url + "/console/#cases/" + id);
+    await expect(page.locator(".meta")).toContainText("Default provider · mock");
+    const panel = page.locator(".investigation");
+    await expect(panel).toContainText("Local model");
+    await expect(panel).toContainText("Provider failure");
+    await panel.getByText("Model calls (2)").click();
+    await expect(panel.getByText(/Input tokens 0/)).toContainText("Output tokens unknown");
+    await expect(panel.getByText(/Response unconfirmed/)).toBeVisible();
+    await expect(panel).not.toContainText("scripted");
+    await expectRunSource(
+      panel, "demo-model", "Not reported", "prompt-v2", "another-analyst",
+    );
+    run.observed_model = "m".repeat(50);
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.reload();
+    await expectRunSource(
+      panel, "demo-model", run.observed_model, "prompt-v2", "another-analyst",
+    );
+    run.requested_revision = "sha256:" + "a".repeat(64);
+    await page.reload();
+    await expect(panel.getByText(run.requested_revision)).toBeVisible();
+    await fits(page);
+    run.observed_model = null;
+    run.state = "completed";
+    run.error_code = null;
+    run.decision = "clarify";
+    run.decision_reason = "missing_evidence";
+    await page.reload();
+    await expect(panel).toContainText("Missing evidence");
+    await expect(panel.getByText("Not reported", { exact: true })).toBeVisible();
+    await expect(panel).not.toContainText("Provider failure");
+  });
+}

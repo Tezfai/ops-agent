@@ -77,6 +77,35 @@ def test_hosted_provider_requires_explicit_enablement_and_key():
     assert config.require_selected_provider().available
 
 
+@pytest.mark.parametrize("endpoint", [
+    "http://@localhost/v1", "http://localhost:0/v1", "http://localhost/v1/../api",
+    "http://127.0.0.1/v1?key=secret", "http://localhost/v1#x", "http://localhost\\@example.invalid/v1",
+    "http://localhost:8080/\nheader", "http://[::1]example.invalid/v1", "http://127.0.0.1/%2F%2Fevil",
+])
+def test_inference_endpoints_fail_closed(endpoint):
+    config = settings(MODEL_PROVIDER="local", SMALL_MODEL_REVISION="test", SMALL_MODEL_BASE_URL=endpoint)
+    with pytest.raises(SettingsError, match="SMALL_MODEL_BASE_URL"):
+        config.require_selected_provider()
+
+
+def test_provider_limits_identifiers_and_doctor_redaction():
+    config = settings(MODEL_PROVIDER="local", SMALL_MODEL_REVISION="v1", SMALL_MODEL_BASE_URL="http://[::1]:8080/v1")
+    assert config.require_selected_provider().available
+    assert (config.hosted_daily_call_limit, config.local_run_seconds, config.hosted_run_seconds) == (10, 180, 90)
+    for key, bad in (("HOSTED_DAILY_CALL_LIMIT", "1001"), ("LOCAL_RUN_SECONDS", "601"),
+                     ("HOSTED_RUN_SECONDS", "0"), ("SMALL_MODEL_MAX_TOKENS", "9" * 5000)):
+        with pytest.raises(SettingsError, match=key):
+            settings(**{key: bad})
+    for key, value in (("SMALL_MODEL", "x" * 51), ("SMALL_MODEL_REVISION", "v" * 129),
+                       ("SMALL_MODEL_MAX_TOKENS", "4097")):
+        config = settings(MODEL_PROVIDER="local", **{"SMALL_MODEL_REVISION": "v1", key: value})
+        assert not config.provider_status().available
+    config = settings(MODEL_PROVIDER="openai", ALLOW_HOSTED_CALLS="true", OPENAI_API_KEY=CANARY,
+                      OPENAI_MODEL=CANARY, SMALL_MODEL_BASE_URL="http://localhost:8000/" + CANARY)
+    assert not config.provider_status().available
+    assert CANARY not in report_text(config)[0]
+
+
 @pytest.mark.parametrize("values,expected", [
     ({}, "AUTH_MODE=oidc"),
     ({"AUTH_MODE": "oidc"}, "OIDC_ISSUER"),
@@ -161,6 +190,10 @@ def test_doctor_local_model_is_connected_but_not_inference_verified():
     assert "ollama digest prefix: 359d7dd4bcda" in text
     assert "inference verified: no" in text
     assert report.blockers == []
+    wrong = settings(MODEL_PROVIDER="local", SMALL_MODEL_REVISION="sha256:359d7dd4bcda" + "1" * 52,
+                     DATABASE_URL="postgresql://u:p@ep.example/db")
+    _, report = report_text(wrong, http_client=httpx.Client(transport=httpx.MockTransport(handler)))
+    assert any("digest differs" in reason for reason in report.blockers)
 
 
 def test_doctor_local_model_rejects_redirects():

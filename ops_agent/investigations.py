@@ -1,6 +1,6 @@
 """Workspace-scoped case queue and durable investigation read models."""
 import uuid
-from datetime import datetime
+from datetime import datetime, timedelta
 from typing import Generic, Literal, TypeVar
 
 from fastapi import HTTPException
@@ -8,11 +8,13 @@ from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import case, func, select, tuple_
 from sqlalchemy.orm import Session, aliased
 
-from ops_agent import review
+from ops_agent import providers, review
 from ops_agent.actors import EVIDENCE, HISTORY, Actor, ActorDenied
 from ops_agent.errors import PolicyRefusal
-from ops_agent.settings import Settings
-from ops_agent.models import AuditEvent, Case, Customer, LoginSession, RefundProposal, Run, ToolEvent
+from ops_agent.settings import MODEL_PROVIDERS, Settings
+from ops_agent.models import (
+    AuditEvent, Case, Customer, LoginSession, ProviderCall, RefundProposal, Run, ToolEvent,
+)
 
 ACTIVE = ("queued", "running")
 CaseState = Literal["open", "investigating", "awaiting_review", "needs_information", "resolved"]
@@ -32,7 +34,7 @@ class CaseCreate(BaseModel):
 
 class RunCreate(BaseModel):
     model_config = ConfigDict(extra="forbid")
-    provider: Literal["mock"] = "mock"
+    provider: providers.Provider | None = None
 
 
 class CaseCreated(BaseModel):
@@ -75,9 +77,18 @@ class ListedPayment(BaseModel):
     invoice_currency: str | None = None
 
 
+class ProviderOption(BaseModel):
+    name: providers.Provider
+    label: str
+    available: bool
+    reason: str | None
+    model: str | None
+
+
 class CaseDetail(CaseSummary):
     can_investigate: bool
     evidence: list[ListedPayment]
+    providers: list[ProviderOption] = Field(default_factory=list)
 
 
 class RunAccepted(BaseModel):
@@ -96,6 +107,15 @@ class ToolSummary(BaseModel):
     occurred_at: datetime
 
 
+class CallSummary(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+    step: int
+    finish_reason: str | None
+    duration_ms: int | None
+    input_tokens: int | None
+    output_tokens: int | None
+
+
 class RunStatus(InvestigationResult):
     id: uuid.UUID
     case_id: uuid.UUID
@@ -104,7 +124,9 @@ class RunStatus(InvestigationResult):
     provider: str
     label: str
     requested_model: str
+    requested_revision: str | None
     observed_model: str | None
+    provider_calls: list[CallSummary]
     prompt_version: str
     created_at: datetime
     started_at: datetime | None
@@ -175,13 +197,19 @@ def admit(session: Session, actor: Actor, settings: Settings):
         raise HTTPException(429, "Investigation capacity reached. Retry shortly.", headers={"Retry-After": "5"})
 
 
-def enqueue(session: Session, actor: Actor, case_id: uuid.UUID, login: LoginSession | None, settings: Settings):
+def enqueue(session: Session, actor: Actor, case_id: uuid.UUID, login: LoginSession | None,
+            settings: Settings, selection: providers.Provider | None = None):
     analyst(actor)
     item = session.scalar(scoped(actor).where(Case.id == case_id).with_for_update(of=Case))
     if item is None:
         raise review.not_found("Case")
+    target = providers.resolve(settings, selection or settings.model_provider, item.workspace_id, item.customer_id)
+    if target.provider == "openai" and selection is None:
+        raise PolicyRefusal(422, "hosted_opt_in_required", "Select OpenAI explicitly to authorize billable calls.")
     latest = session.scalar(select(Run).where(Run.case_id == case_id).order_by(Run.attempt.desc()).limit(1))
     if latest and latest.state in ACTIVE:
+        if not providers.matches(latest, target):
+            raise PolicyRefusal(409, "active_run", "This case already has a different active investigation.")
         run = latest
     else:
         linked = (latest.proposal_id or latest.blocking_proposal_id) if latest else None
@@ -189,6 +217,8 @@ def enqueue(session: Session, actor: Actor, case_id: uuid.UUID, login: LoginSess
             raise PolicyRefusal(409, "pending_review", "Review the existing proposal first.")
         admit(session, actor, settings)
         run = Run(case_id=item.id, actor_id=actor.actor_id, attempt=latest.attempt + 1 if latest else 1,
+                  provider=target.provider, requested_model=target.model, requested_revision=target.revision,
+                  prompt_version=target.prompt, deadline=func.clock_timestamp() + timedelta(seconds=target.seconds),
                   issuer=login.issuer if login else None, subject=login.subject if login else None)
         session.add(run)
         item.version += 1
@@ -196,7 +226,7 @@ def enqueue(session: Session, actor: Actor, case_id: uuid.UUID, login: LoginSess
         session.flush()
         session.add(AuditEvent(workspace=actor.workspace, actor_type="human", actor_id=actor.actor_id,
                                action="run_queued", target_type="run", target_id=run.id, outcome="committed",
-                               correlation_id=str(run.id), details={"attempt": run.attempt}))
+                               correlation_id=str(run.id), details={"attempt": run.attempt, "provider": run.provider}))
     result = {"id": run.id, "state": run.state, "status_url": f"/api/v1/runs/{run.id}"}
     session.commit()
     return result
@@ -262,6 +292,29 @@ def queue(session: Session, actor: Actor, *, case_id=None, state=None, customer_
     return {"items": items, "next_cursor": token}
 
 
+def provider_label(provider: str) -> str:
+    return {
+        "mock": "Simulation · scripted model",
+        "local": "Local model",
+        "openai": "OpenAI",
+    }.get(provider, "Unknown provider")
+
+
+def provider_options(settings: Settings, actor: Actor, customer_id: uuid.UUID) -> list[ProviderOption]:
+    analyst(actor)
+    options = []
+    for name in MODEL_PROVIDERS:
+        try:
+            target = providers.resolve(settings, name, actor.workspace, customer_id)
+        except PolicyRefusal as exc:
+            model, reason = None, exc.message
+        else:
+            model, reason = target.model, None
+        options.append(ProviderOption(name=name, label=provider_label(name), available=reason is None,
+                                      model=model, reason=reason))
+    return options
+
+
 def status(session: Session, actor: Actor, run_id: uuid.UUID):
     evidence_reader(actor)
     run = session.scalar(select(Run).join(Case).join(Customer).where(
@@ -269,8 +322,10 @@ def status(session: Session, actor: Actor, run_id: uuid.UUID):
     if run is None:
         raise review.not_found("Run")
     events = session.scalars(select(ToolEvent).where(ToolEvent.run_id == run.id).order_by(ToolEvent.step))
+    calls = session.scalars(select(ProviderCall).where(ProviderCall.run_id == run.id).order_by(ProviderCall.step))
     return {"id": run.id, "case_id": run.case_id, "attempt": run.attempt, "state": run.state,
-            "provider": run.provider, "label": "Simulation · scripted model", "requested_model": run.requested_model,
+            "provider": run.provider, "label": provider_label(run.provider), "requested_model": run.requested_model,
+            "requested_revision": run.requested_revision, "provider_calls": list(calls),
             "observed_model": run.observed_model, "prompt_version": run.prompt_version,
             "created_at": run.created_at, "started_at": run.started_at, "finished_at": run.finished_at,
             "deadline": run.deadline, "error_code": run.error_code, "decision": run.decision,
@@ -317,7 +372,7 @@ def activity(session: Session, actor: Actor, case_id: uuid.UUID, cursor: str | N
     if len(records) > limit:
         last, index = records[limit - 1]
         token = f"{last.occurred_at.isoformat()}|{last.id}|{index}"
-    safe_keys = {"attempt", "step", "reason", "duration_ms", "policy", "decision", "error",
+    safe_keys = {"attempt", "provider", "step", "reason", "duration_ms", "policy", "decision", "error",
                  "from_version", "to_version"}
     return {"items": [{"id": e.id, "occurred_at": e.occurred_at, "action": e.action, "target_id": e.target_id,
                        "actor_id": e.actor_id, "actor_type": e.actor_type, "outcome": e.outcome,

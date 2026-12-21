@@ -17,6 +17,11 @@ from sqlalchemy import (
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 
+from ops_agent.settings import MODEL_ID_MAX_LENGTH
+
+DEFAULT_RUN_PROVIDER = "mock"
+SCRIPTED_MODEL_ID = "scripted-v1"
+
 
 class Base(DeclarativeBase):
     pass
@@ -192,9 +197,10 @@ class Run(Base):
     issuer: Mapped[str | None] = mapped_column(String(512))
     subject: Mapped[str | None] = mapped_column(String(255))
     attempt: Mapped[int]
-    provider: Mapped[str] = mapped_column(String(20), default="mock")
-    requested_model: Mapped[str] = mapped_column(String(50), default="scripted-v1")
-    observed_model: Mapped[str | None] = mapped_column(String(50))
+    provider: Mapped[str] = mapped_column(String(20), default=DEFAULT_RUN_PROVIDER)
+    requested_model: Mapped[str] = mapped_column(String(MODEL_ID_MAX_LENGTH), default=SCRIPTED_MODEL_ID)
+    requested_revision: Mapped[str | None] = mapped_column(String(128))
+    observed_model: Mapped[str | None] = mapped_column(String(MODEL_ID_MAX_LENGTH))
     prompt_version: Mapped[str] = mapped_column(String(50), default="investigation-v1")
     state: Mapped[str] = mapped_column(String(20), default="queued")
     decision: Mapped[str | None] = mapped_column(String(30))
@@ -212,6 +218,19 @@ class Run(Base):
     deadline: Mapped[datetime] = mapped_column(DateTime(timezone=True),
                                              default=text("clock_timestamp() + interval '180 seconds'"),
                                              server_default=text("now() + interval '180 seconds'"))
+
+
+class ProviderCall(Base):
+    """A committed reservation precedes each external request, including after a restart."""
+    __tablename__ = "provider_calls"
+    run_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("runs.id"), primary_key=True)
+    step: Mapped[int] = mapped_column(primary_key=True)
+    reserved_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.clock_timestamp(),
+                                                index=True)
+    finish_reason: Mapped[str | None] = mapped_column(String(40))
+    duration_ms: Mapped[int | None]
+    input_tokens: Mapped[int | None]
+    output_tokens: Mapped[int | None]
 
 
 class ToolEvent(Base):

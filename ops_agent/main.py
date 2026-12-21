@@ -381,8 +381,12 @@ def cases(state: investigations.CaseState | None = None, customer_id: uuid.UUID 
 
 
 @app.get("/api/v1/cases/{case_id}", response_model=investigations.CaseDetail, response_model_exclude_unset=True)
-def case_detail(case_id: uuid.UUID, actor: Actor = Depends(require(EVIDENCE)), session: Session = Depends(get_session)):
-    return investigations.queue(session, actor, case_id=case_id)
+def case_detail(case_id: uuid.UUID, request: Request, actor: Actor = Depends(require(EVIDENCE)),
+                session: Session = Depends(get_session)):
+    detail = investigations.queue(session, actor, case_id=case_id)
+    if detail["can_investigate"]:
+        detail["providers"] = investigations.provider_options(request.app.state.settings, actor, detail["customer_id"])
+    return detail
 
 
 @app.get("/api/v1/cases/{case_id}/events", response_model=investigations.Page[investigations.ActivityEntry])
@@ -396,7 +400,7 @@ def case_activity(case_id: uuid.UUID, cursor: str | None = Query(None, max_lengt
 def queue_run(case_id: uuid.UUID, request: Request, body: investigations.RunCreate,
               actor: Actor = Depends(require(PROPOSE)), session: Session = Depends(get_session)):
     login = None if actor.local else current_login(request, session)
-    return investigations.enqueue(session, actor, case_id, login, request.app.state.settings)
+    return investigations.enqueue(session, actor, case_id, login, request.app.state.settings, body.provider)
 
 
 @app.get("/api/v1/runs/{run_id}", response_model=investigations.RunStatus)
@@ -407,7 +411,8 @@ def run_status(run_id: uuid.UUID, actor: Actor = Depends(require(EVIDENCE)), ses
 @app.get("/api/v1/console-config")
 def console_config(request: Request):
     settings = request.app.state.settings
-    return {"demo": settings.auth_mode == "local_demo" and settings.app_env in ("local", "test")}
+    return {"demo": settings.auth_mode == "local_demo" and settings.app_env in ("local", "test"),
+            "default_provider": settings.model_provider}
 
 
 console_dir = Path(__file__).resolve().parents[1] / "web" / "dist"

@@ -85,7 +85,7 @@ Do not create parallel implementations to match this tree. Keep the original gat
 | Capability | Default | Owner action later |
 |---|---|---|
 | Database | Local PostgreSQL | Optionally reuse Neon Free. Verify the dev branch still exists; its original creation screen showed a one-day expiry. Check branch and endpoint in the console. Never fall back to production. |
-| Deterministic model | Built into the repository | None. Label every run “Simulation · scripted model”. |
+| Deterministic model | Built into the repository | None. Label mock runs “Simulation · scripted model”. |
 | Local inference | Existing Ollama adapter, explicitly selected | Start local Ollama with the installed model. Check the configured model ID and digest. No hosted key. |
 | Hosted inference | Existing OpenAI adapter, disabled by default | Owner supplies a project key and enables usage explicitly. Treat calls as billable. Synthetic data only. |
 | Reviewer identity | Local seeded actors in local-only demo | For shared use configure an OIDC provider, e.g. self-hosted Keycloak. No paid identity SaaS required. |
@@ -99,6 +99,9 @@ APP_ENV=local
 AUTH_MODE=local_demo
 MODEL_PROVIDER=mock
 ALLOW_HOSTED_CALLS=false
+HOSTED_DAILY_CALL_LIMIT=10
+LOCAL_RUN_SECONDS=180
+HOSTED_RUN_SECONDS=90
 DATABASE_URL=
 TEST_DATABASE_URL=
 OPENAI_API_KEY=
@@ -220,6 +223,24 @@ Map these semantics to the existing schema. Do not silently change frozen evalua
 
 Hosted requests require explicit enablement, a provider key, a bounded usage budget and synthetic-only inputs. Disable automatic paid fallback. Restrict local inference to configured loopback endpoints, disallow redirects to other hosts and never let request bodies supply endpoint URLs. Keep model selection server-controlled. In containers, document the network boundary; do not widen loopback restrictions to solve connectivity. A host-run API plus containerized PostgreSQL is a valid local setup.
 
+### Feature 7 provider contract
+
+The [investigation API](docs/investigations.md#provider-calls) uses the
+two-turn product prompt `investigation-v2` for local and hosted inference.
+The mock remains on `investigation-v1`. Preserve the independent evaluation
+prompt and settings. The server selects at most one optional provider.
+The operator may explicitly select the simulation instead. Hosted runs
+require server opt-in, explicit selection, a key and the seeded demo scope.
+Product inputs omit the ticket text. Keep evidence projection and tool
+validation on the backend.
+
+Migration 0007 preserves past runs and pins provider, model, requested
+revision and prompt version. Reserve each external turn before dispatch.
+Never automatically replay an unconfirmed call. Use the same database for
+rolling hosted admission and local inference capacity. Test fake HTTP
+responses, worker contention, recovery, missing settings and explicit
+hosted consent. No live provider is needed for verification.
+
 ### Feature 5 handoff for the console
 
 The [investigation contract](docs/investigations.md) describes the implemented
@@ -272,9 +293,15 @@ an evidence outage. Keep backend eligibility authoritative.
 Return focus to the opener or updated decision and retain queue filters.
 Compare equal captures by invoice and method. Exercise active reload, lost
 responses and overlapping approvals with the isolated browser harness.
-Review nullable API fields and model attribution before provider integration.
-See the
-[resume checkpoint](docs/implementation-status.md) before provider work.
+
+**L2 (before provider integration).** Keep nullable proposal, activity and
+run fields aligned with the API. Show the queue default separately from
+the stored provider label, requested model, last reported model, initiating
+actor and prompt version of each run. Only record a valid model ID from a
+turn the worker still owns. Preserve a prior observation on a missing report
+or a later failure. Test an absent report, a different reported ID, a lost
+lease and recovery. See the [resume checkpoint](docs/implementation-status.md)
+before enabling other providers.
 
 Design for an analyst working through a queue, not a visitor reading a marketing page. Open directly to cases. Put the environment and “Synthetic data · simulated refunds” in a persistent header. Show the active actor and model source. Use restrained neutrals, one accent, readable type, tabular numbers and distinct text labels for status. Never rely on color alone. Avoid decorative dashboards, invented trends, oversized hero text and fake activity.
 
@@ -384,14 +411,14 @@ Prepare a non-root container build for API and worker, with frontend assets buil
 
 ## 14. Implementation sequence and checkpoints
 
-**2026-12-17 handoff.** Through milestone 4, the local backend and scripted
-investigation flow includes the Feature 5 review corrections through migration
-0006 and the subsequent worker and API fixes (no new migration). See the [working API](docs/investigations.md)
-and [feature log](docs/implementation-status.md#8-feature-log) for the implemented
-subset and remaining gaps. Project feature numbering diverges from guide
-milestones after the review and identity work. Feature 6 (M5, operator UI)
-is implemented for local review. Feature 7 requires separate owner approval.
-The Evaluations tab is an unavailable state until the Feature 8 report catalog.
+**2026-12-19 handoff.** Feature 6b is in `77d0234`. L2 and Feature 7
+are implemented locally. The new migration head is `0007_run_providers`.
+See the [working API](docs/investigations.md) and
+[feature log](docs/implementation-status.md#8-feature-log). Project feature
+numbering diverges from guide milestones after review and identity work.
+Review Feature 7 (M6) before starting Feature 8. The next milestone covers
+the evaluation catalog and read-only QLoRA diagnostics. Live provider
+compatibility remains unverified.
 
 
 Complete one working path before broadening scope. At every checkpoint run the smallest meaningful verification, record results and continue. A blocked optional integration should not delay local work.

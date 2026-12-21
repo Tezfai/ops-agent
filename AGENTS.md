@@ -27,6 +27,11 @@
   then `./scripts/dev.ps1 browser` for type checks, build and Playwright.
   Preserve separate analyst and reviewer sessions. Check for one refund
   after reload, overlapping reviewer submissions and a lost response.
+  The web build type-checks nullable API assertions in `web/api.ts`.
+  Keep the queue default, requested model and last reported model distinct.
+  For provider checks use synthetic HTTP fixtures. Cover the hosted budget,
+  unconfirmed responses and access changes. Keep local and hosted inference
+  disabled in routine checks except through in-memory test transports.
   To isolate response timing without Docker or a browser, run
   `npm.cmd --prefix web test -- response-body.spec.js --workers=1`.
 
@@ -47,3 +52,7 @@
   changed files, what changed and why, checks and results, and anything
   left to review. Keep secrets and connection details out of the journal.
 - Leave staging, commits, and pushes to the owner.
+- Keep `.gitignore` current as new tooling is added. Ignore secrets, local
+  environments, editor state, logs, temporary output, caches, coverage and
+  browser artifacts; never hide required source, tests, lockfiles, migrations,
+  shareable workspace configuration or `.env.example`.

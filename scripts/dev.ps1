@@ -256,7 +256,7 @@ switch ($Command) {
         Start-Database
         Invoke-WithLocalDatabase 'ops_agent' {
             Invoke-Native $Python @('-m', 'ops_agent.doctor') 'Doctor'
-            Write-Step 'Running scripted worker locally. Press Ctrl+C to stop.'
+            Write-Step 'Running the investigation worker locally. Press Ctrl+C to stop.'
             Invoke-Native $Python @('-m', 'ops_agent.worker') 'Worker'
         }
     }

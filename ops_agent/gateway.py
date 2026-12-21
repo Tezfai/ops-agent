@@ -14,16 +14,19 @@ from ops_agent import review
 from ops_agent.actors import Actor
 from ops_agent.agent import ModelTurn, NoArguments, ProposalArguments, ToolCall
 from ops_agent.errors import PolicyRefusal
-from ops_agent.models import AuditEvent, Case, Customer, Invoice, Payment, Refund, RefundProposal, Run, ToolEvent
+from ops_agent.models import (
+    SCRIPTED_MODEL_ID, AuditEvent, Case, Customer, Invoice, Payment, Refund, RefundProposal, Run, ToolEvent,
+)
 
 MAX_PAYMENTS = 100
+Clarification = Literal["currency_mismatch", "amount_mismatch", "multiple_captures", "capture_order_unknown",
+                        "multiple_candidates", "missing_evidence"]
 
 
 class Decision(BaseModel):
     model_config = ConfigDict(extra="forbid")
     decision: Literal["no_refund", "clarify"]
-    reason: Literal["currency_mismatch", "amount_mismatch", "multiple_captures", "capture_order_unknown",
-                    "multiple_candidates", "missing_evidence"] | None = None
+    reason: Clarification | None = None
 
     @model_validator(mode="after")
     def validate_reason(self):
@@ -33,7 +36,7 @@ class Decision(BaseModel):
 
 
 def clarify(reason: str) -> ModelTurn:
-    return ModelTurn([], json.dumps({"decision": "clarify", "reason": reason}))
+    return ModelTurn([], json.dumps({"decision": "clarify", "reason": reason}), reported_model=SCRIPTED_MODEL_ID)
 
 
 class ScriptedModel:
@@ -41,7 +44,7 @@ class ScriptedModel:
 
     def next_turn(self, history: list[dict]) -> ModelTurn:
         if len(history) == 1:
-            return ModelTurn([ToolCall("list", "list_payments", "{}")])
+            return ModelTurn([ToolCall("list", "list_payments", "{}")], reported_model=SCRIPTED_MODEL_ID)
         payments = history[-1]["payments"]
         groups = defaultdict(list)
         for payment in payments:
@@ -65,10 +68,10 @@ class ScriptedModel:
                     candidates.append(second["id"])
         if len(candidates) == 1:
             args = json.dumps({"payment_id": candidates[0]})
-            return ModelTurn([ToolCall("propose", "propose_refund", args)])
+            return ModelTurn([ToolCall("propose", "propose_refund", args)], reported_model=SCRIPTED_MODEL_ID)
         if candidates or not payments:
             return clarify("multiple_candidates" if candidates else "missing_evidence")
-        return ModelTurn([], '{"decision":"no_refund"}')
+        return ModelTurn([], '{"decision":"no_refund"}', reported_model=SCRIPTED_MODEL_ID)
 
 
 def evidence(session: Session, item: Case) -> list[dict]:

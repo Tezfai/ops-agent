@@ -16,7 +16,13 @@ export type Payment = {
   invoice_amount_cents?: number | null;
   invoice_currency?: string | null;
 };
-export type Case = {
+type InvestigationResult = {
+  proposal_id: string | null;
+  blocking_proposal_id: string | null;
+  stale_reason: string | null;
+  decision_reason: string | null;
+};
+export type Case = InvestigationResult & {
   id: string;
   customer_alias: string;
   request: string;
@@ -25,40 +31,77 @@ export type Case = {
   created_at: string;
   latest_run_id: string | null;
   latest_run_state: string | null;
-  proposal_id: string | null;
-  blocking_proposal_id: string | null;
-  stale_reason: string | null;
-  decision_reason: string | null;
 };
-export type Detail = Case & { can_investigate: boolean; evidence: Payment[] };
+type ProviderOption = {
+  name: "mock" | "local" | "openai";
+  label: string;
+  available: boolean;
+  reason: string | null;
+  model: string | null;
+};
+export type Detail = Case & {
+  can_investigate: boolean;
+  evidence: Payment[];
+  providers?: ProviderOption[];
+};
 export type ReviewAction = "approve" | "reject" | "invalidate";
 export type Proposal = Pick<
   Payment,
   "currency" | "amount_cents" | "id" | "status"
 > & {
   payment_id: string;
-  created_by: string;
-  decided_by: string;
-  decision_reason: string;
+  created_by?: string | null;
+  decided_by?: string | null;
+  decided_at?: string | null;
+  decision_reason?: string | null;
   version: number;
-  invoice_id?: string;
-  case_ids?: string[];
+  invoice_id?: string | null;
+  case_ids?: string[] | null;
   evidence_version?: string | null;
   current_evidence_version?: string | null;
   stale_reason?: string | null;
   review_actions?: ReviewAction[];
-  refund: { id: string; amount_cents: number; currency: string } | null;
+  refund?: {
+    id: string;
+    payment_id: string;
+    proposal_id: string;
+    amount_cents: number;
+    currency: string;
+  } | null;
 };
-export type Run = {
-  state: string;
-  decision: string;
-  decision_reason: string;
-  error_code: string;
+export type Run = InvestigationResult & {
+  id: string;
+  case_id: string;
+  attempt: number;
+  state: "queued" | "running" | "completed" | "failed" | "timed_out" | "cancelled";
+  provider: string;
+  label: string;
+  requested_model: string;
+  requested_revision: string | null;
+  observed_model: string | null;
+  provider_calls: {
+    step: number;
+    finish_reason: string | null;
+    duration_ms: number | null;
+    input_tokens: number | null;
+    output_tokens: number | null;
+  }[];
+  prompt_version: string;
+  initiated_by: string;
+  created_at: string;
+  started_at: string | null;
+  finished_at: string | null;
+  deadline: string;
+  decision: "proposed" | "no_refund" | "clarify" | null;
+  error_code: string | null;
   events: {
+    step: number;
     tool: string;
+    target: string | null;
     outcome: string;
-    reason: string;
+    reason: string | null;
     duration_ms: number;
+    occurred_at: string;
   }[];
 };
 export type Entry = {
@@ -67,8 +110,68 @@ export type Entry = {
   actor_id: string;
   action: string;
   outcome: string;
-  details: { reason?: string };
+  details: Record<string, string | number | null>;
 };
+type AssertAssignable<Expected extends Contract, Contract> = Expected;
+type NullableRunContract = {
+  state: "queued";
+  started_at: null;
+  finished_at: null;
+  requested_revision: null;
+  provider_calls: [{
+    step: 1;
+    finish_reason: null;
+    duration_ms: null;
+    input_tokens: null;
+    output_tokens: null;
+  }];
+  observed_model: null;
+  decision: null;
+  decision_reason: null;
+  error_code: null;
+  proposal_id: null;
+  blocking_proposal_id: null;
+  stale_reason: null;
+};
+type RunContractCheck = AssertAssignable<NullableRunContract, Partial<Run>>;
+type NullableToolContract = { target: null; reason: null };
+type ToolContractCheck = AssertAssignable<
+  NullableToolContract,
+  Partial<Run["events"][number]>
+>;
+type NullableActivityContract = { reason: null; step: 1 };
+type ActivityContractCheck = AssertAssignable<
+  NullableActivityContract,
+  Entry["details"]
+>;
+type NullableProposalContract = {
+  id: "proposal";
+  payment_id: "payment";
+  status: "pending";
+  version: 1;
+  amount_cents: 2900;
+  currency: "CAD";
+  created_by: null;
+  decided_by: null;
+  decided_at: null;
+  decision_reason: null;
+  refund: null;
+};
+type ProposalContractCheck = AssertAssignable<
+  NullableProposalContract,
+  Proposal
+>;
+type NullableProposalDetailContract = NullableProposalContract & {
+  invoice_id: null;
+  case_ids: null;
+  evidence_version: null;
+  current_evidence_version: null;
+  stale_reason: null;
+};
+type ProposalDetailContractCheck = AssertAssignable<
+  NullableProposalDetailContract,
+  Proposal
+>;
 export class Failure extends Error {
   constructor(
     public status: number,
@@ -79,6 +182,7 @@ export class Failure extends Error {
   }
 }
 export let demo = false;
+export let defaultProvider: string | null = null;
 let csrf = "";
 // Session changes invalidate data; identity checks only supersede other checks.
 let generation = 0;
@@ -184,7 +288,11 @@ export async function request<T>(
   );
 }
 export async function identity() {
-  demo = (await request<{ demo: boolean }>("/console-config")).demo;
+  const config = await request<{ demo: boolean; default_provider?: string }>(
+    "/console-config",
+  );
+  demo = config.demo;
+  defaultProvider = config.default_provider ?? null;
 
   const user = await request<User>("/me");
   csrf = user.csrf_token || "";

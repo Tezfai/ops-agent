@@ -2,12 +2,12 @@
 
 import os
 from typing import Any
-from urllib.parse import urlsplit
 
 import httpx
 import openai
 
 from ops_agent.agent import DECISION_FORMAT, INSTRUCTIONS, TOOLS, ModelFailure, ModelTurn, ToolCall
+from ops_agent.settings import is_loopback_http_url
 
 
 def create_model():
@@ -33,14 +33,8 @@ class LocalChatModel:
         self.decision_schema = os.getenv("SMALL_MODEL_DECISION_SCHEMA")
         if self.decision_schema is not None and self.decision_schema != "1":
             raise ModelFailure("SMALL_MODEL_DECISION_SCHEMA must be unset or '1'.")
-        try:
-            parsed = urlsplit(base_url)
-            if (parsed.scheme != "http" or parsed.hostname not in ("127.0.0.1", "localhost", "::1")
-                    or parsed.username or parsed.password or parsed.query or parsed.fragment):
-                raise ValueError
-            _ = parsed.port
-        except ValueError:
-            raise ModelFailure("SMALL_MODEL_BASE_URL must be an HTTP loopback URL without credentials.") from None
+        if not is_loopback_http_url(base_url):
+            raise ModelFailure("SMALL_MODEL_BASE_URL must be an HTTP loopback URL without credentials.")
         self.settings = {
             "adapter": "openai-compatible-chat-completions",
             "model_revision": self.revision,
@@ -57,14 +51,15 @@ class LocalChatModel:
             self.settings["response_format"] = "JSON schema after tool result"
         self.client = openai.OpenAI(
             base_url=base_url, api_key="local-placeholder", max_retries=0, timeout=30.0,
-            http_client=httpx.Client(timeout=30.0, trust_env=False),
+            http_client=httpx.Client(timeout=30.0, trust_env=False, follow_redirects=False),
         )
 
     def close(self) -> None:
         self.client.close()
 
-    def next_turn(self, history: list[dict[str, Any]]) -> ModelTurn:
-        messages: list[dict[str, Any]] = [{"role": "system", "content": INSTRUCTIONS}]
+    @staticmethod
+    def request_body(model: str, history: list[dict[str, Any]], instructions: str, max_tokens: int) -> dict:
+        messages: list[dict[str, Any]] = [{"role": "system", "content": instructions}]
         for item in history:
             if item.get("role") == "user":
                 messages.append({"role": "user", "content": item["content"]})
@@ -84,12 +79,12 @@ class LocalChatModel:
         tools = [{"type": "function", "function": {
             "name": tool["name"], "description": tool["description"], "parameters": tool["parameters"],
         }} for tool in TOOLS]
+        return {"model": model, "messages": messages, "tools": tools, "tool_choice": "auto", "max_tokens": max_tokens}
+
+    def next_turn(self, history: list[dict[str, Any]]) -> ModelTurn:
         extra_body = {"reasoning_effort": self.reasoning_effort} if self.reasoning_effort is not None else None
         try:
-            request = {
-                "model": self.model, "messages": messages, "tools": tools,
-                "tool_choice": "auto", "max_tokens": self.max_tokens,
-            }
+            request = self.request_body(self.model, history, INSTRUCTIONS, self.max_tokens)
             if extra_body is not None:
                 request["extra_body"] = extra_body
             if self.decision_schema and any(item.get("type") == "function_call_output" for item in history):

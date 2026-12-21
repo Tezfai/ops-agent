@@ -8,6 +8,7 @@ contacts loopback services and never runs model inference.
 from __future__ import annotations
 
 import argparse
+import re
 import sys
 from collections.abc import Callable
 from dataclasses import dataclass, field
@@ -28,6 +29,7 @@ from ops_agent.settings import (
 )
 
 SHOWN_VALUES = frozenset({"APP_ENV", "AUTH_MODE", "MODEL_PROVIDER", "ALLOW_HOSTED_CALLS", "OPENAI_MODEL",
+                          "HOSTED_DAILY_CALL_LIMIT", "LOCAL_RUN_SECONDS", "HOSTED_RUN_SECONDS",
                           "SMALL_MODEL", "SMALL_MODEL_REVISION", "SMALL_MODEL_MAX_TOKENS"})
 NETWORK_TIMEOUT_SECONDS = 3.0
 
@@ -56,11 +58,13 @@ def setting_line(settings: Settings, name: str) -> str:
     if name in SECRET_NAMES:
         return f"  {name:<24} {'set (hidden)' if value else 'not set'}"
     if name == "SMALL_MODEL_BASE_URL":
-        shown = value if is_loopback_http_url(value) else "(not shown: not a loopback HTTP URL)"
+        shown = "loopback HTTP" if is_loopback_http_url(value) else "invalid loopback HTTP URL"
         return f"  {name:<24} {shown} [{source}]"
     if name in SHOWN_VALUES:
         if value in ("", None):
             return f"  {name:<24} not set"
+        if name in ("OPENAI_MODEL", "SMALL_MODEL", "SMALL_MODEL_REVISION") and not settings.safe_identifier(value, 128):
+            return f"  {name:<24} invalid identifier (hidden)"
         if isinstance(value, bool):
             value = "true" if value else "false"
         return f"  {name:<24} {value} [{source}]"
@@ -117,7 +121,9 @@ def probe_local_model(settings: Settings, client: httpx.Client) -> tuple[str, st
             tags = client.get(urlunsplit((parsed.scheme, parsed.netloc, "/api/tags", "", "")))
             for model in tags.json().get("models", []) if tags.is_success else []:
                 if isinstance(model, dict) and model.get("name") == settings.small_model:
-                    digest = str(model.get("digest", ""))[:12] or None
+                    value = str(model.get("digest", "")).removeprefix("sha256:")
+                    if re.fullmatch(r"[0-9a-fA-F]{64}", value):
+                        digest = value.lower()
         except (httpx.HTTPError, ValueError, AttributeError):
             digest = None
     return summary, digest
@@ -198,7 +204,15 @@ def build_report(settings: Settings, *, check_network: bool = True, connect_remo
                 summary, digest = probe_local_model(settings, client)
                 report.add(f"    connection: {summary}")
                 if digest:
-                    report.add(f"    ollama digest prefix: {digest}")
+                    report.add(f"    ollama digest prefix: {digest[:12]}")
+                    expected = settings.small_model_revision.lower().removeprefix("sha256:")
+                    if re.fullmatch(r"[0-9a-f]{12,64}", expected) and not digest.startswith(expected):
+                        mismatch = "Ollama digest differs from SMALL_MODEL_REVISION. Check the installed model."
+                        report.add("    " + mismatch)
+                        if selected:
+                            report.blockers.append(mismatch)
+                elif selected:
+                    report.unverified.append("local model revision")
                 report.add("    inference verified: no")
             if name == "openai":
                 report.add("    connection: not checked (hosted; scripts\\check_model.py makes one billable request)")

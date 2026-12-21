@@ -19,7 +19,8 @@ def main() -> int:
         print(str(exc), file=sys.stderr)
         return 1
     try:
-        with httpx.Client(base_url="http://127.0.0.1:8000", timeout=30.0) as client:
+        with httpx.Client(base_url="http://127.0.0.1:8000", timeout=30.0, trust_env=False,
+                          follow_redirects=False) as client:
             result = run_agent(model, client, args.message)
     finally:
         model.close()

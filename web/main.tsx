@@ -23,6 +23,7 @@ import "./style.css";
 import {
   identity,
   demo,
+  defaultProvider,
   request,
   pages,
   Failure,
@@ -765,20 +766,144 @@ function Comparison({ payments, p }: { payments: Payment[]; p?: Proposal }) {
   );
 }
 
+const providerHelp: Record<string, string> = {
+  provider_budget_exhausted:
+    "The hosted call limit for the last 24 hours has been reached. Try again later or select the simulation.",
+  provider_response_unknown:
+    "The worker stopped before confirming a response. The call may have been billed. Check the case before starting a new run.",
+  provider_config_changed:
+    "The worker settings changed after this run was queued. Check the model and revision on the API and worker.",
+  provider_disabled:
+    "The worker has this provider disabled. Check MODEL_PROVIDER on the API and worker.",
+  provider_unavailable:
+    "Check the worker’s provider settings with the local doctor command.",
+  provider_failure:
+    "Check provider access and connectivity before retrying. The investigation is incomplete.",
+  provider_timeout:
+    "The provider did not respond in time. Check the service before retrying.",
+  provider_truncated:
+    "The model reached its output limit. No decision was confirmed.",
+};
+
+function RunSource({ run }: { run: Run }) {
+  const active = run.state === "queued" || run.state === "running";
+  return (
+    <>
+      <p>
+        <Box /> {run.label || run.provider || "Unknown provider"}
+      </p>
+      <dl>
+        <dt>Requested model</dt>
+        <dd>{run.requested_model || "Unknown"}</dd>
+        {run.requested_revision && (
+          <>
+            <dt>Requested revision</dt>
+            <dd>{run.requested_revision}</dd>
+          </>
+        )}
+        <dt>Last reported model</dt>
+        <dd>
+          {run.observed_model ||
+            (active ? "Not yet reported" : "Not reported")}
+        </dd>
+        <dt>Prompt version</dt>
+        <dd>{run.prompt_version || "Unknown"}</dd>
+        <dt>Initiated by</dt>
+        <dd>{run.initiated_by || "Unknown"}</dd>
+      </dl>
+      {!!run.provider_calls?.length && (
+        <details className="providerInfo">
+          <summary>Model calls ({run.provider_calls.length})</summary>
+          {run.provider_calls.map((call) => (
+            <div key={call.step} className="event">
+              Call {call.step} · {call.finish_reason
+                ? words(call.finish_reason)
+                : active ? "Awaiting response" : "Response unconfirmed"}
+              <small>
+                {call.duration_ms === null ? "Time unknown" : call.duration_ms + " ms"}
+                {" · "}Input tokens {call.input_tokens ?? "unknown"}
+                {" · "}Output tokens {call.output_tokens ?? "unknown"}
+              </small>
+            </div>
+          ))}
+        </details>
+      )}
+    </>
+  );
+}
+
+function StartRun({ item, refresh }: { item: Detail; refresh: Context["refresh"] }) {
+  const [selected, select] = useState(defaultProvider ?? "");
+  const [confirmed, confirm] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const options = item.providers ?? [];
+  const choice = options.find((option) => option.name === selected);
+  const hosted = selected === "openai";
+  const disabled = busy || !choice?.available || (hosted && !confirmed);
+  async function investigate() {
+    if (disabled) return;
+    setBusy(true);
+    confirm(false);
+    try {
+      await request("/cases/" + item.id + "/runs", { provider: selected });
+      refresh();
+    } catch (e) {
+      setBusy(false);
+      refresh((e as Error).message);
+    }
+  }
+  return (
+    <div className="startRun">
+      <label>
+        Investigation provider
+        <select
+          value={selected}
+          disabled={busy}
+          onChange={(event) => {
+            select(event.target.value);
+            confirm(false);
+          }}
+        >
+          {!choice && <option value="">Choose a provider</option>}
+          {options.map((option) => (
+            <option key={option.name} value={option.name} disabled={!option.available}>
+              {option.label}{option.available ? "" : " (disabled)"}
+            </option>
+          ))}
+        </select>
+      </label>
+      {choice?.available && (
+        <small>Model · {choice.model}</small>
+      )}
+      {choice?.reason && <p role="alert">{choice.reason}</p>}
+      {!options.length && <p role="alert">Provider settings unavailable. Refresh to retry.</p>}
+      {hosted && choice?.available && (
+        <label className="billing">
+          <input
+            type="checkbox"
+            checked={confirmed}
+            disabled={busy}
+            onChange={(event) => confirm(event.target.checked)}
+          />
+          I authorize up to two billable OpenAI calls using synthetic payment evidence.
+        </label>
+      )}
+      <button disabled={disabled} onClick={investigate} className="primary">
+        <Search />
+        Investigate
+      </button>
+    </div>
+  );
+}
+
 function Workspace({ data, user, refresh }: { data: Data } & Context) {
   const { item: c, run, proposal: p, events } = data;
-  const [busy, set] = useState(false);
   if (!c) return null;
-  async function investigate() {
-    set(true);
-    try {
-      await request("/cases/" + c!.id + "/runs", {});
-    } catch (e) {
-      refresh((e as Error).message);
-      return;
-    }
-    refresh();
-  }
+  const reason =
+    run?.stale_reason ||
+    c.stale_reason ||
+    run?.decision_reason ||
+    c.decision_reason;
   return (
     <>
       <a className="back" href={location.hash.split("/")[0] + queueQuery()}>
@@ -811,7 +936,9 @@ function Workspace({ data, user, refresh }: { data: Data } & Context) {
                 <small>
                   {date(e.occurred_at)} · {e.actor_id}
                 </small>
-                {e.details.reason && <p>{words(e.details.reason)}</p>}
+                {typeof e.details.reason === "string" && e.details.reason && (
+                  <p>{words(e.details.reason)}</p>
+                )}
               </div>
             ))}
           </section>
@@ -822,9 +949,7 @@ function Workspace({ data, user, refresh }: { data: Data } & Context) {
               <h2>Investigation</h2>
               {run && <Badge state={run.state} />}
             </div>
-            <p>
-              <Box /> Scripted model
-            </p>
+            {run && <RunSource run={run} />}
             {run?.events.map((event, i) => (
               <div key={i} className="event">
                 {words(event.tool)} · {words(event.outcome)} ·{" "}
@@ -837,14 +962,16 @@ function Workspace({ data, user, refresh }: { data: Data } & Context) {
                 ? words(run.error_code || run.decision || run.state)
                 : "Ready to investigate"}
             </h3>
-            {(c.stale_reason || c.decision_reason) && (
-              <p>{words(c.stale_reason || c.decision_reason || "")}</p>
+            {reason && <p>{words(reason)}</p>}
+            {run?.error_code && providerHelp[run.error_code] && (
+              <p>{providerHelp[run.error_code]}</p>
             )}
             {c.can_investigate && (
-              <button disabled={busy} onClick={investigate} className="primary">
-                <Search />
-                Investigate
-              </button>
+              <StartRun
+                key={JSON.stringify([c.id, c.latest_run_id, c.providers, defaultProvider])}
+                item={c}
+                refresh={refresh}
+              />
             )}
           </section>
           {p && (
@@ -1037,7 +1164,7 @@ function Screen({
         <section>
           <Empty
             title="Evaluation reports unavailable"
-            hint="The verified report catalog is planned for Feature 8. No live model is connected."
+            hint="The verified report catalog is planned for Feature 8."
           />
         </section>
       )}
@@ -1259,9 +1386,11 @@ function App() {
         <div className="meta">
           <small>Workspace</small>
           <b>{user.workspace}</b>
-          <p>
-            <Box /> Scripted model
-          </p>
+          {defaultProvider && (
+            <p>
+              <Box /> Default provider · {defaultProvider}
+            </p>
+          )}
         </div>
       </aside>
       <div className="body">
@@ -1270,7 +1399,11 @@ function App() {
             <span className="env">{demo ? "Local demo" : "Shared"}</span>
             <span className="subtitle">
               Synthetic data · simulated refunds
-              <span className="mobileModel"> · Scripted model</span>
+              {defaultProvider && (
+                <span className="mobileModel">
+                  Default provider · {defaultProvider}
+                </span>
+              )}
             </span>
           </div>
           <div>
@@ -1361,7 +1494,9 @@ function Evidence({
                 : "Proposal target"}
             </strong>
           )}
-          {p?.invoice_id === pay.invoice_id && <small>Target invoice</small>}
+          {p?.invoice_id === pay.invoice_id && (
+            <small>{pay.id === p?.payment_id && " · "}Target invoice</small>
+          )}
           <dl>
             <dt>Payment</dt>
             <dd>

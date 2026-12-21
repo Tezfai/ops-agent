@@ -15,9 +15,14 @@ Both contexts use the same demo reviewer. The separate PostgreSQL test
 uses two distinct reviewers with a fake identity provider. It checks the
 winning actor, proposal target and full receipt against the committed rows.
 A separate test drops a successful response after the server has processed it.
-The seven scenarios also exercise a replacement while confirming, a rival
+The seven scripted scenarios also exercise a replacement while confirming, a rival
 decision, stale evidence at an unchanged version and post-approval corrections.
 Only the Python harness changes synthetic evidence in its disposable schema.
+The browser checks the requested and observed model before and after releasing
+the worker. An eighth workflow runs the local provider through a mock HTTP
+transport and verifies one refund after reviewer approval and reload.
+Two additional browser tests cover synthetic historical attribution and
+explicit hosted consent. None contacts an inference service.
 
 The harness runs `web/response-body.spec.js` once alongside the duplicate
 scenario. To run it independently after installing the web dependencies,
@@ -31,7 +36,8 @@ must still be able to open and dismiss the confirmation.
 
 Follow the [console setup](../README.md#operator-console). In the local
 analyst persona choose New case, describe two synthetic CAD 29 charges,
-create the case and choose Investigate. Reload to reconnect. Compare invoice
+create the case, select **Simulation · scripted model** and choose
+**Investigate**. Reload to reconnect. Compare invoice
 references, invoice totals, payment methods and capture times. Matching
 amounts across different invoices do not establish a duplicate. Click a short reference to expand it.
 A fresh demo has an eligible duplicate. Previously refunded evidence may
@@ -40,6 +46,14 @@ Search and state filters live in the URL fragment. Open a case and use its back 
 When one proposal spans multiple cases, following a sibling link retains the
 original queue and filters. Standalone Review links open unfiltered Cases.
 Refresh to see new work.
+
+**Reading the investigation panel.** The default provider in the sidebar or
+mobile header applies to new work. Inside a case, compare **Requested model**
+with **Last reported model** for that attempt. Before the first report,
+an active run says **Not yet reported**. A terminal run with no valid report
+says **Not reported**. A failed run can still show the model from an earlier
+turn. The prompt version and initiating analyst belong to the run, even when
+another analyst originally created a reused proposal.
 
 Switch the local demo selector to Reviewer and choose Review. Open the
 pending proposal and inspect its linked case, amount, actor and evidence
@@ -95,7 +109,7 @@ $body = @{
 } | ConvertTo-Json
 $case = Invoke-RestMethod "$base/api/v1/cases" -Method Post -Headers $analyst -ContentType 'application/json' -Body $body
 $path = "$base/api/v1/cases/$($case.id)"
-$run = Invoke-RestMethod "$path/runs" -Method Post -Headers $analyst -ContentType 'application/json' -Body '{}'
+$run = Invoke-RestMethod "$path/runs" -Method Post -Headers $analyst -ContentType 'application/json' -Body '{"provider":"mock"}'
 Invoke-RestMethod "$base$($run.status_url)" -Headers $analyst | ConvertTo-Json -Depth 5
 Invoke-RestMethod $path -Headers $analyst | ConvertTo-Json -Depth 5
 Invoke-RestMethod "$path/events" -Headers $analyst | ConvertTo-Json -Depth 5
@@ -114,14 +128,27 @@ Cross-workspace guesses return 404.
 
 | Route | Who | Result |
 | --- | --- | --- |
+| GET /console-config | Public | Demo flag and `default_provider` for new investigations. |
 | POST /cases | Analyst | 201 with ID. Send customer_id and a synthetic request of 1–500 characters. |
 | GET /cases | Analyst, reviewer | Newest update first. Includes customer_alias and latest_run_state. Optional state, customer_id, since inclusive, until exclusive, limit and cursor. Use UTC dates with offsets. |
-| GET /cases/{id} | Analyst, reviewer | Current display state, latest_run_id, latest listed evidence, proposal_id or blocking_proposal_id, proposal_status, stale_reason, decision_reason and can_investigate. |
-| POST /cases/{id}/runs | Analyst | 202 with id, state and status_url. Send {} or {"provider":"mock"}. Concurrent submissions share the active attempt. Pending review returns 409. |
-| GET /runs/{id} | Analyst, reviewer | State, attempt, actor, model label, timestamps, tool results, decision, decision_reason, error_code, proposal_id, blocking_proposal_id and stale_reason. |
+| GET /cases/{id} | Analyst, reviewer | Current display state, latest_run_id, latest listed evidence, proposal links and can_investigate. Eligible analysts also get provider options, availability and safe reasons. |
+| POST /cases/{id}/runs | Analyst | 202 with id, state and status_url. Submit a provider name only. Matching submissions share the active attempt. A different active target or pending review returns 409. |
+| GET /runs/{id} | Analyst, reviewer | State, attempt, initiated_by, provider, label, requested_model, requested_revision, observed_model, prompt_version, provider_calls, timestamps, tool events, decision, reasons, error_code and proposal links. |
 | GET /cases/{id}/events | Analyst, reviewer, auditor | Chronological audit records. Analysts and reviewers see the full timeline. Auditors see only committed approval, rejection and invalidation events on terminal proposals. A reused proposal can have earlier history. |
 | GET /proposals | Analyst, reviewer, auditor | No parameters: array. Supply `status`, `limit` or `cursor` for a page, oldest first. Status is pending, approved, rejected or invalidated. Rows include `refund` or null. Auditors see terminal proposals only. |
 | GET /proposals/{id} | Analyst, reviewer, auditor | Proposal and receipt. Only analysts and reviewers receive `invoice_id`, `case_ids`, `evidence_version`, `current_evidence_version`, `stale_reason` and `review_actions`. |
+
+The run label comes from its persisted provider. The worker records the latest
+valid `reported_model` from a model turn as `observed_model` in the same
+transaction as that turn. It accepts identifiers of up to 50 characters
+including namespace and tag separators. A missing or invalid report leaves
+the previous observation intact, or null if none was recorded. A lost lease
+or revoked access prevents a new observation. No historical rows were
+rewritten. Older workers assigned `scripted-v1` directly.
+
+Decisions, errors, tool targets and reasons may be null. Proposal actors,
+decision metadata and receipts may also be null. Evidence fields can be
+absent for a restricted view. Missing evidence never authorizes confirmation.
 
 Case, activity and paged proposal responses contain items and next_cursor. Default page
 size is 25, maximum 100. Pass next_cursor unchanged with the same filters.
@@ -161,7 +188,8 @@ returns 429 with Retry-After of 5 seconds. An active retry for the same case
 returns its current status URL even when the workspace is full.
 
 After reload, read the case then fetch its latest run. Poll only while queued
-or running. Terminal states are completed, failed and timed_out. A new
+or running. The worker produces completed, failed and timed_out terminal
+states. The API also reserves cancelled as terminal. A new
 submission after a terminal attempt creates the next attempt for the same
 case unless review is pending. Always check proposal_id separately and
 fetch the live proposal before showing review controls. If blocking_proposal_id
@@ -181,6 +209,55 @@ requires the existing version, identity and approval idempotency checks.
 | policy_refused | The backend blocked an attempted proposal. Show the specific reason from the tool event. |
 | Other error or timeout | Incomplete investigation. Never display it as a successful negative decision. |
 
+## Provider calls
+
+The [configuration guide](../README.md#investigation-providers) covers setup.
+The optional provider must match `MODEL_PROVIDER` on the API and worker.
+An empty request uses the configured default for mock or local. Hosted
+inference requires `{"provider":"openai"}`, enabled settings and the seeded
+customer in the demo workspace. The browser requires confirmation for each
+hosted submission. A disabled provider returns 422, missing required
+settings return 503 and a case outside hosted scope returns 403. Models,
+URLs, revisions and prompt overrides supplied by clients are rejected.
+An explicit `{"provider":"mock"}` always selects the built-in provider.
+
+External runs pin `investigation-v2`. The worker uses a fixed user message
+and requests one payment list. For the second turn it reconstructs a
+matching tool call and result from committed evidence. Both providers see
+the same synthetic payment and invoice references, capture times, status,
+amounts, currencies, invoice totals, method groups, refund flags and
+completeness. They receive no original request text, customer name, raw
+payment method or identity from the case. The backend accepts only a
+strict decision or a single allowed tool call. A proposal requires an
+observed payment, fresh evidence and backend eligibility.
+
+The worker makes a single non-streaming request per turn without redirects,
+environment proxies or automatic retries. Local calls use the configured
+loopback Chat Completions endpoint. Hosted calls use the OpenAI Responses
+endpoint with storage disabled and a 500-token output cap. The local output
+cap defaults to 1024 and is limited to 4096. Responses over 128 KiB fail.
+The local revision is an operator-supplied pin. The doctor compares a
+configured hexadecimal digest or prefix of at least 12 characters when
+Ollama provides a digest. A reported model name alone cannot establish
+which weights ran.
+
+| Control | Behavior |
+| --- | --- |
+| Run deadline | From enqueue, 180 s for mock, `LOCAL_RUN_SECONDS` (180) or `HOSTED_RUN_SECONDS` (90). External limits accept 1–600 s. |
+| Time per call | Up to 60 s local or 30 s hosted, reduced to leave two seconds for persistence before the run deadline. |
+| Hosted usage | `HOSTED_DAILY_CALL_LIMIT` defaults to 10 and accepts 1–1000. Reservations across all workers in the same database count for 24 hours, including failures. A run can stop before turn two if the limit is reached. |
+| Local concurrency | A database lock serializes reservations. A worker encountering an occupied local slot yields its claim for a later poll. |
+| Interrupted response | A committed reservation without a confirmed effect for the same step cannot be sent again. An eligible restart stops with `provider_response_unknown`. Billing may already have occurred. |
+| Settings changed | A worker rejects a different provider, model, local revision or prompt. Restart API and worker together. |
+
+The status response lists each reserved turn in `provider_calls`. PostgreSQL
+protects reservation times and permits one outcome while the run is active.
+Completed call records cannot be edited or deleted. A null
+finish reason means no response was committed. Duration and token counts
+may be null. A successful provider finish can still lead to a blocked tool
+or rejected decision. Confirm the final state and proposal separately.
+No raw provider bodies or private reasoning are stored.
+
 ## Boundaries and recovery
 
 - The script examines all payments for the case customer. It does not interpret
@@ -189,9 +266,10 @@ requires the existing version, identity and approval idempotency checks.
   payments fails closed. Shared membership is checked for each effect using
   the initiating issuer and subject, without retaining session credentials.
 - The worker uses PostgreSQL row locks with SKIP LOCKED, a random claim token,
-  a 30-second lease renewed between short steps and a 180-second deadline from
-  enqueue. No session remains open for a model call. One list and at most
-  one proposal are permitted. No paid, hosted or GPU provider is enabled.
+  a 30-second initial lease and a bounded deadline from enqueue. An external
+  reservation adjusts the lease to its call budget plus persistence time.
+  No session remains open for a model call. One list and at most one
+  proposal are permitted. The default simulation needs no inference service.
 - Proposal, audit, tool event and run link commit together. Restart the worker
   after an interruption. After lease expiry it resumes from stored evidence or
   reconciles the committed link without dispatching another proposal. Check
@@ -212,6 +290,10 @@ requires the existing version, identity and approval idempotency checks.
   stale match is linked separately. This is not free-text invoice selection.
   A model clarification requires a reason; `no_refund` must not have one.
   Invalid combinations fail as `malformed_response`.
+- Migration 0007 adds the provider allowlist, immutable run target, requested
+  revision and per-turn reservation table. Downgrade refuses to discard
+  external runs or call history. Stop old API and worker processes before
+  migration, including any previous mock-only workers.
 - Migration 0005 adds tables and constraints. Migration 0006 backfills and
   checks the full proposal-to-customer chain, makes tool history append-only,
   and records clarification reasons and blocking proposals. Stop API and
