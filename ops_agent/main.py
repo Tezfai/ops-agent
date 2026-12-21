@@ -15,7 +15,7 @@ from sqlalchemy import exists, select, text
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session, sessionmaker
 
-from ops_agent import investigations, oidc, policy, review
+from ops_agent import evaluations, investigations, oidc, policy, review
 from ops_agent.actors import (
     EVIDENCE, HISTORY, PROPOSE, REVIEW, SESSION_COOKIE, Actor, ActorDenied, csrf_token, current_login, resolve_actor,
 )
@@ -406,6 +406,14 @@ def queue_run(case_id: uuid.UUID, request: Request, body: investigations.RunCrea
 @app.get("/api/v1/runs/{run_id}", response_model=investigations.RunStatus)
 def run_status(run_id: uuid.UUID, actor: Actor = Depends(require(EVIDENCE)), session: Session = Depends(get_session)):
     return investigations.status(session, actor, run_id)
+
+
+@app.get("/api/v1/evaluations", response_model=evaluations.Catalog)
+def evaluation_catalog(request: Request, actor: Actor = Depends(require(HISTORY))):
+    """Fixed, sanitized historical results shared by authorized human roles."""
+    if request.query_params:
+        raise HTTPException(status_code=422, detail="This catalog takes no parameters.")
+    return evaluations.catalog()
 
 
 @app.get("/api/v1/console-config")

@@ -47,6 +47,12 @@ When one proposal spans multiple cases, following a sibling link retains the
 original queue and filters. Standalone Review links open unfiltered Cases.
 Refresh to see new work.
 
+**Evaluations** is read-only for analysts, reviewers and auditors. The
+paired comparison uses archived synthetic scenarios. Open **Development**
+for independent historical reports. A missing or unverified report
+shows recovery instructions. [Scoring and diagnostic details](evaluation.md)
+explain why the two experimental arms have equal balanced scores.
+
 **Reading the investigation panel.** The default provider in the sidebar or
 mobile header applies to new work. Inside a case, compare **Requested model**
 with **Last reported model** for that attempt. Before the first report,
@@ -129,6 +135,7 @@ Cross-workspace guesses return 404.
 | Route | Who | Result |
 | --- | --- | --- |
 | GET /console-config | Public | Demo flag and `default_provider` for new investigations. |
+| GET /evaluations | Analyst, reviewer, auditor | Catalog v1. Fixed synthetic reports and matched pairs. No query parameters or paths. Missing measurements are nullable. |
 | POST /cases | Analyst | 201 with ID. Send customer_id and a synthetic request of 1–500 characters. |
 | GET /cases | Analyst, reviewer | Newest update first. Includes customer_alias and latest_run_state. Optional state, customer_id, since inclusive, until exclusive, limit and cursor. Use UTC dates with offsets. |
 | GET /cases/{id} | Analyst, reviewer | Current display state, latest_run_id, latest listed evidence, proposal links and can_investigate. Eligible analysts also get provider options, availability and safe reasons. |

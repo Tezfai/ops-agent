@@ -319,6 +319,13 @@ For a pending proposal display payment, invoice, amount, currency, case, initiat
 
 ### Evaluation view
 
+**Feature 8 implementation.** [Catalog v1 and diagnostic report](docs/evaluation.md)
+cover the immutable synthetic comparison, paired navigation, development
+reports and unavailable evidence. The user requested a dark glass design.
+Keep functional controls in the foreground, use the bundled glass loop
+as decoration and verify text contrast, keyboard focus and narrow layouts.
+The model comparison is read-only for all three human roles.
+
 Render sanitized, versioned reports through an allowlisted server-side catalog. Never accept filesystem paths from the browser. Show split, model revision, inference backend, prompt version, case count, completion cap, run date if known, and missing metadata. Separate developer benchmarks from matched validation. Show eligible successes, negative successes, attempts blocked by policy, incorrect proposals persisted, format failures, missing decisions, truncations, latency and executed refunds. Provide a side-by-side case view for matched runs. If a report is missing, say so and link to reproduction instructions. Never fabricate a chart from a placeholder.
 
 Browser acceptance: keyboard-only investigation and review, visible focus, labels, appropriate focus return after dialogs, announced async errors, usable layout at 390 and 1440 pixels, no page-wide horizontal overflow. Verify back navigation, reload during a run, slow API, expired session and two reviewers in separate browser contexts. Capture screenshots with synthetic records only.
@@ -411,13 +418,12 @@ Prepare a non-root container build for API and worker, with frontend assets buil
 
 ## 14. Implementation sequence and checkpoints
 
-**2026-12-19 handoff.** Feature 6b is in `77d0234`. L2 and Feature 7
-are implemented locally. The new migration head is `0007_run_providers`.
-See the [working API](docs/investigations.md) and
-[feature log](docs/implementation-status.md#8-feature-log). Project feature
-numbering diverges from guide milestones after review and identity work.
-Review Feature 7 (M6) before starting Feature 8. The next milestone covers
-the evaluation catalog and read-only QLoRA diagnostics. Live provider
+**2026-12-20 handoff.** Feature 7 is in `10826af`. Feature 8 (M7)
+adds the evaluation catalog, offline QLoRA diagnostic and glass console.
+See the [working API](docs/investigations.md), [diagnostic](docs/evaluation.md)
+and [checkpoint](docs/implementation-status.md). Migration head remains
+`0007_run_providers`. Stop for owner review before Feature 9 (M8),
+which covers packaging, recovery and remaining CI work. Live provider
 compatibility remains unverified.
 
 

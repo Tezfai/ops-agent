@@ -17,9 +17,11 @@ import {
   Check,
   FolderOpen,
   Clock3,
+  CircleUserRound,
 } from "lucide-react";
 import "@fontsource-variable/inter/index.css";
 import "./style.css";
+import { Evaluations, type Catalog } from "./evaluations";
 import {
   identity,
   demo,
@@ -252,21 +254,22 @@ function Queue({
   );
   return (
     <>
-      <div className="heading">
+      <div className="heading feature">
         <div>
+          <span className="eyebrow">{activity ? "Audit trail" : "Operations"}</span>
           <h1>{activity ? "Case activity" : "Case queue"}</h1>
           <p>
             {activity
               ? "Select a case to inspect its audit trail."
               : "Investigate reported charges and track review decisions."}
           </p>
+          {!activity && user.role === "analyst" && (
+            <button className="primary" onClick={() => create(true)}>
+              <Plus />
+              New case
+            </button>
+          )}
         </div>
-        {!activity && user.role === "analyst" && (
-          <button className="primary" onClick={() => create(true)}>
-            <Plus />
-            New case
-          </button>
-        )}
       </div>
       {!activity && (
         <div className="cards">
@@ -288,7 +291,7 @@ function Queue({
           ))}
         </div>
       )}
-      <section>
+      <section className="queue">
         <div className="bar">
           <label className="search">
             <Search />
@@ -360,7 +363,7 @@ function Queue({
           />
         )}
         <div className="foot">
-          {results.length} of {rows.length} cases
+          {results.length} of {rows.length} {rows.length === 1 ? "case" : "cases"}
         </div>
       </section>
       {creating && <Create close={() => create(false)} />}
@@ -604,6 +607,7 @@ function DecisionPanel({ user, p, refresh }: { p: Proposal } & Context) {
 }
 
 type Data = {
+  catalog?: Catalog;
   evidence?: Payment[];
   evidenceError?: string;
   rows?: Case[];
@@ -621,7 +625,11 @@ async function load(
   signal?: AbortSignal,
 ): Promise<Data> {
   if (id && !/^[a-f0-9-]{36}$/.test(id)) throw Error("Invalid reference");
-  if (view === "evaluations") return {};
+  if (view === "evaluations") {
+    return {
+      catalog: await request<Catalog>("/evaluations", undefined, undefined, undefined, owner, signal),
+    };
+  }
   if (view === "review" || view === "history" || user.role === "auditor") {
     if (id) {
       const proposal = await request<Proposal>(
@@ -1097,15 +1105,18 @@ function Screen({
       {data.item && <Workspace data={data} user={user} refresh={refresh} />}
       {data.proposals && (
         <>
-          <div className="heading">
-            <h1>
-              {view === "review" && user.role !== "auditor"
-                ? "Pending review"
-                : "Proposal history"}
-            </h1>
-            {view === "review" && user.role === "reviewer" && (
-              <a href="#history">Proposal history</a>
-            )}
+          <div className="heading feature">
+            <div>
+              <span className="eyebrow">Review</span>
+              <h1>
+                {view === "review" && user.role !== "auditor"
+                  ? "Pending review"
+                  : "Proposal history"}
+              </h1>
+              {view === "review" && user.role === "reviewer" && (
+                <a className="historyLink" href="#history">Proposal history <ChevronRight /></a>
+              )}
+            </div>
           </div>
           <section>
             {data.proposals.map((p) => (
@@ -1160,14 +1171,7 @@ function Screen({
           />
         </>
       )}
-      {view === "evaluations" && (
-        <section>
-          <Empty
-            title="Evaluation reports unavailable"
-            hint="The verified report catalog is planned for Feature 8."
-          />
-        </section>
-      )}
+      {data.catalog && <Evaluations catalog={data.catalog} />}
     </>
   );
 }
@@ -1226,9 +1230,17 @@ function App() {
   }
   const refresh = () => bump((n) => n + 1);
   useEffect(() => {
-    const navigate = () => {
+    const navigate = (event: Event) => {
       focusRoute.current = null;
       route(location.hash);
+      // Preserve the case explorer's position when stepping through pairs.
+      if (event instanceof HashChangeEvent) {
+        const withinPairs = (url: string) => {
+          const [path, query] = new URL(url, location.href).hash.split("?");
+          return path === "#evaluations" && !new URLSearchParams(query).has("report");
+        };
+        if (withinPairs(event.oldURL) && withinPairs(event.newURL)) return;
+      }
       scrollTo(0, 0);
     };
     const expired = (event: Event) => {
@@ -1369,13 +1381,13 @@ function App() {
           </span>
           Ops Agent
         </div>
-        <nav>
+        <nav aria-label="Main">
           {nav
             .filter(([key]) => user.role !== "auditor" || key !== "cases")
             .map(([key, title, Icon]) => (
               <a
                 key={key}
-                aria-current={key === view ? "page" : undefined}
+                aria-current={key === view || (key === "review" && view === "history") ? "page" : undefined}
                 href={"#" + key}
               >
                 <Icon />
@@ -1411,19 +1423,22 @@ function App() {
               <RefreshCw />
             </button>
             {demo ? (
-              <select
-                aria-label="Demo persona"
-                value={user.role}
-                onChange={(e) => {
-                  sessionStorage.persona = e.target.value;
-                  location.href = location.pathname + "#cases";
-                  location.reload();
-                }}
-              >
-                <option value="analyst">Analyst</option>
-                <option value="reviewer">Reviewer</option>
-                <option value="auditor">Auditor</option>
-              </select>
+              <div className="persona">
+                <CircleUserRound aria-hidden="true" />
+                <select
+                  aria-label="Demo persona"
+                  value={user.role}
+                  onChange={(e) => {
+                    sessionStorage.persona = e.target.value;
+                    location.href = location.pathname + "#cases";
+                    location.reload();
+                  }}
+                >
+                  <option value="analyst">Analyst</option>
+                  <option value="reviewer">Reviewer</option>
+                  <option value="auditor">Auditor</option>
+                </select>
+              </div>
             ) : (
               <>
                 <span title={user.actor_id}>

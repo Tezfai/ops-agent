@@ -12,6 +12,7 @@ The checkpoint records what is implemented and what still needs verification.
 ~~~mermaid
 flowchart LR
     Analyst -->|Open case, queue run| API[FastAPI]
+    API -->|Read only| Reports[Verified synthetic reports]
     API --> DB[(PostgreSQL)]
     Worker -->|Claim, save progress| DB
     Worker --> Mock[Scripted model by default]
@@ -36,8 +37,9 @@ It uses Python 3.13.5, [dependency constraints](.github/backend-constraints.txt)
 and a fresh PostgreSQL 17 container on loopback. No GitHub secrets, Neon,
 model credentials or GPU are needed.
 
-The seven selected modules exercise migrations, database integration,
-authentication, simulated providers and synthetic dataset replay. Unset
+The eight selected modules exercise migrations, database integration,
+authentication, simulated providers, synthetic dataset replay and the
+portable evaluation catalog. Unset
 `PYTEST_ADDOPTS` before verification. The gate rejects inherited options,
 skips, deselections, missing or empty modules and incomplete execution.
 Use `dev.ps1 test -PytestArgs` with explicit safe paths for focused tests
@@ -46,6 +48,8 @@ scenarios run afterward. Training and reserved benchmarks stay excluded.
 When changing dependencies, update the constraints and check a fresh Linux run.
 
 ## Operator console
+
+![Case queue with synthetic data](docs/images/queue.webp)
 
 Use Node 22.19 and npm alongside the Python and Docker setup below.
 From a fresh checkout, run these commands from the project root.
@@ -80,7 +84,9 @@ server and the real worker. Seven scripted workflows include overlapping
 approvals, a lost approval response, keyboard focus and simulated shared
 sessions. An eighth uses the local adapter with an in-memory HTTP response
 through approval and receipt reload. Two browser tests use synthetic API
-responses to check attribution, missing reports and hosted opt-in.
+responses to check attribution, missing reports and hosted opt-in. Another
+checks the evaluation API, report selection, paired outcomes, missing data
+and recovery across desktop and mobile layouts.
 The harness also runs focused tests that delay JSON
 after the response headers arrive.
 Run just those tests without Docker or a browser using
@@ -94,7 +100,27 @@ an analyst to investigate before approving. A temporary linked evidence
 outage withholds approval but preserves separately authorized rejection
 and invalidation. CI installs Chromium on Linux. Neither browser
 path needs a hosted provider. Local test screenshots are ignored under
-web/preview. The evaluation report catalog is deferred to Feature 8.
+web/preview. The two selected documentation images contain synthetic data.
+
+### Evaluation catalog
+
+Open [Evaluations](http://127.0.0.1:8000/console/#evaluations) in the
+console. Analysts, reviewers and auditors can inspect archived outcomes
+without a GPU, a model key or private pilot files. The dark glass layout
+uses a bundled WebP illustration and local typography. Report data comes
+from the authorized API. No model runs when the page opens.
+
+**Matched validation** compares 20 case pairs. The QLoRA adapter improved
+15 negative outcomes and missed all five eligible duplicates. Both arms
+scored 50% when each group carried equal weight. **Development** keeps the
+two 12-case Ollama runs and the missing hosted report separate.
+
+See the [diagnostic and reproduction steps](docs/evaluation.md). From the
+project root, run `.\.venv\Scripts\python.exe -B -m scripts.diagnose_qlora`
+for the read-only audit. The original comparison, tokenizer and adapter
+remain ignored. The [sanitized archive](data/evaluations/qlora-v1.1.json)
+is required along with both tracked `small-dev` JSON files. Keep these
+paths intact when distributing a checkout.
 
 ## Setup (Windows PowerShell)
 

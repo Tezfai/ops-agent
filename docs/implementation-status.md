@@ -15,7 +15,34 @@ Status labels: **verified** (tested in this checkout), **partial**, **missing**,
 - One feature at a time; stop after each feature for an explicit "continue".
 - `.env` is never read, printed or edited by the agent.
 
-## Resume checkpoint (2026-12-19, Feature 7 provider integration)
+## Resume checkpoint (2026-12-20, Feature 8 evaluations and glass console)
+
+**Stop for owner review before Feature 9.** Base `10826af` on main
+includes Feature 7. The owner controls all Git writes. Review new files
+alongside the tracked diff, especially the portable archive, its loader,
+the offline diagnostic, tests, React view, CSS and WebP assets.
+
+- The [operator console](../README.md#operator-console) now includes
+  [Evaluations](http://127.0.0.1:8000/console/#evaluations) and a dark,
+  responsive glass design. The [API map](investigations.md) and
+  [diagnostic report](evaluation.md) document the data and limitations.
+- Backend checks passed 252/252 and both three-case scenario suites.
+  TypeScript, Vite and 26 Playwright checks passed. The separate offline
+  tokenizer check covered all 45 assistant turns. See the last log entry.
+- No new credentials, dependency or migration. On an initialized 0007
+  checkout run `npm.cmd --prefix web run build`, then `./scripts/dev.ps1 start`
+  and `./scripts/dev.ps1 worker` in separate terminals. Use
+  [the upgrade steps](../README.md#investigation-providers) first if the
+  existing database predates 0007. The persistent demo was not changed.
+- The original hosted report is absent. The matched run lacks returned
+  payment data and exact outputs. No causal diagnosis or new model result
+  is claimed. Keep the adapter experimental and the holdout sealed.
+  Live OIDC, live providers and hosted CI remain unverified.
+- Next, review the changes together. If authorized afterward, Feature 9
+  should include the three catalog files and console assets in packaging
+  and check recovery with an isolated database.
+
+### Historical Feature 7 checkpoint (2026-12-19)
 
 **Stop for owner review before Feature 8.** Base `77d0234` on main includes
 6b. This working tree also contains the earlier ignore and L2 changes.
@@ -339,12 +366,12 @@ together. Neither agent has an approval tool (`agent.py` TOOLS;
 | §8 Provider-neutral contract | verified with fakes | Product prompt v2, common two-tool contract, model attribution, latency and optional usage. Legacy experiment prompts preserved. |
 | §8 Loopback-only local endpoint | verified locally | Validated HTTP loopback address, no environment proxy or redirect. One local turn in flight per database. |
 | §8 Hosted calls explicitly enabled | verified with fakes | `ALLOW_HOSTED_CALLS` and key required. Durable OpenAI runs also require selection, demo scope and shared reservation budget. |
-| §9 Operator console (web/) | partial | Core paths, 6a, 6b, L2 and provider controls checked in Edge. Hosted CI and evaluation catalog remain open. |
+| §9 Operator console (web/) | verified locally | Core paths, 6a, 6b, L2, provider controls and evaluation catalog checked in Edge. Hosted CI remains open. |
 | §10 Identity / roles / OIDC | verified locally | Loopback personas and shared auth code + PKCE tested with fake provider transport. Live provider, TLS and browser not verified. |
-| §11 QLoRA diagnostic command | missing | `training/pilot.py`, `training/qlora.py` exist; no read-only diagnostic. |
+| §11 QLoRA diagnostic command | verified locally | `scripts/diagnose_qlora.py`, saved tokenizer, six policy probes and [report](evaluation.md). Runtime payloads were not recorded. |
 | §12 Test matrix | partial | See Baseline. |
 | §13 dev.ps1, CI, container, recovery drills | partial | Local scripts verified; Backend workflow added locally. Hosted verification, packaging and remaining drills pending. |
-| §15 docs/architecture, operations, owner-setup, evaluation | partial | README architecture, docs/investigations.md and this log. Final handoff deferred. |
+| §15 docs/architecture, operations, owner-setup, evaluation | partial | README architecture, docs/investigations.md, docs/evaluation.md and this log. Final handoff deferred. |
 
 ## 3. Held-out boundary and safe test selection
 
@@ -357,7 +384,12 @@ Reserved material — **not opened, searched or imported during this work**:
 - `scripts/run_scenarios.py --benchmark ...` CLI path, which lazily imports
   `benchmarks.runner` at `scripts/run_scenarios.py:247` (inside the CLI
   function, not at module import).
-- `pilot-runs/**/comparison.json` content was not opened in this audit.
+
+The original December 13 inventory did not open the private comparison.
+Feature 8 examined the saved **validation** comparison under
+`pilot-runs/qwen3-4b-qlora-v1.1/` for the authorized diagnostic. This
+artifact contains no reserved split. The API serves a separate sanitized
+derivative.
 
 Static import check (import lines only):
 
@@ -369,6 +401,7 @@ Static import check (import lines only):
 | `tests/test_agent.py`, `tests/test_local_model.py`, `tests/test_integration.py`, `tests/test_sft_dataset.py` | No |
 | `tests/test_training_pilot.py` | Imports `training.pilot` (not inspected further; README says the pilot avoids benchmark modules). Needs the training venv. |
 | `tests/test_sft_v11.py` | No direct benchmark import. Included in the Feature 5 safe suite. |
+| `tests/test_evaluations.py` | No. The portable checks need neither private reports nor a training environment. |
 
 Safe default selection for development:
 
@@ -391,7 +424,7 @@ SHA-256 computed during the audit (nothing regenerated):
 | v1.1 validation JSONL (working copy) | — | `9AF05E7C…0439AFB0` | Same cause. |
 | `pilot-runs/qwen3-4b-qlora-v1.1/adapter/adapter_model.safetensors` | **no** (ignored) | `E2C94680…6B778E1B` | Matches guide. Exists only on this machine. |
 | `pilot-runs/qwen3-4b-qlora-v1.1/training.json` | no | `33A3B032…1AE0C9BA11C0E1` | `peak_allocated_bytes` 6,373,113,856 (6.37 GB), 36 global steps — consistent with guide. |
-| `pilot-runs/qwen3-4b-qlora-v1.1/comparison.json` | no | `77E58E3C…7C7C97FD84` | Not opened. |
+| `pilot-runs/qwen3-4b-qlora-v1.1/comparison.json` | no | `77E58E3C…7C7C97FD84` | Hash and sanitized projection verified in Feature 8. |
 | `small-dev.json` | yes | `706C5974…427555DE4` | Historical Ollama report. |
 | `small-smoke.json` | yes | `D00E1F7C…1B28B6C` | Historical Ollama report. |
 | `small-dev-1024-no-think-schema.json` | yes | `C196EB6D…AD223A99B80` | Historical Ollama report. |
@@ -436,8 +469,8 @@ SHA-256 computed during the audit (nothing regenerated):
 | 5 | Cases, durable runs, worker with leases, two-tool gateway, mock provider and recovery (M4) | **verified locally** (mock only, 43 investigation tests after follow-up; owner review pending) |
 | 6 | Operator UI in `web/` (M5), Playwright, frontend checks | 6a and 6b verified locally through `77d0234`. Hosted CI pending. |
 | L2 | Nullable API fields and run attribution before Feature 7 | Verified locally. Type-only contract assertions remain in `web/api.ts`. |
-| 7 | Provider integration hardening (M6) | Verified locally with contract fakes, pending owner review. Migration 0007. |
-| 8 | Evaluation catalog and read-only QLoRA diagnostic (M7) | not started |
+| 7 | Provider integration hardening (M6) | In 10826af, verified locally with contract fakes. Migration 0007. |
+| 8 | Evaluation catalog and read-only QLoRA diagnostic (M7) | Verified locally with the requested glass console. Pending owner review. |
 | 9 | CI, container, recovery drills (M8) | Backend CI brought forward. Remaining work deferred. |
 | 10 | Handoff docs (M9) | not started |
 
@@ -1482,3 +1515,75 @@ The owner reviews the combined working tree before Feature 8. Suggested
 commit boundaries are the earlier hygiene and L2 work, then the complete
 Feature 7 runtime, migration, tests, console and documentation together.
 No staging, commits or pushes.
+
+## 2026-12-20 — Feature 8, evaluation catalog and glass console
+
+The user authorized Feature 8 and supplied two design references. The
+working tree began clean at `10826af`. The console still opens to Cases.
+Frosted panels, violet glass artwork, warm accents and status text extend
+through the investigation, review, Activity and Evaluations views. The
+illustration is bundled locally. The screens use live API data and the
+catalog uses historical evidence.
+
+### Evidence and behavior
+
+- `scripts/diagnose_qlora.py` verifies the saved comparison, configuration,
+  adapter hash, tokenizer and v1.1 exports. Raw Windows export digests
+  differ due to CRLF. Their in-memory LF digests match. The pilot's
+  original byte checks and all source artifacts are unchanged.
+- The owner-local run matched all 11 pinned artifact hashes. Its projection
+  matched `data/evaluations/qlora-v1.1.json`. The tracked derivative is
+  sufficient for the console without access to `pilot-runs`. A fresh
+  checkout can audit the exports and reports missing source artifacts.
+- The authenticated history permission gates `GET /api/v1/evaluations`.
+  All three human roles can view the same sanitized synthetic data.
+  The route accepts no file selectors. The loader validates the three
+  allowlisted digests before parsing and omits unverified measurements.
+- The matched explorer shows all 20 pairs, five regressions and 15 gains.
+  Both arms scored 50% balanced. The adapter missed every eligible case.
+  Development results are separate. The historical hosted report has
+  no verified source file. See [the full analysis](evaluation.md).
+
+### Reproduction and self-review
+
+- Run `./scripts/dev.ps1 verify` and `./scripts/dev.ps1 browser` from a
+  configured checkout. This pass used the scripts' local Docker database
+  helper and the same Python gates in temporary source copies without the
+  project .env or reserved definitions. Used the checkout's web build,
+  Playwright specs and installed dependencies. Docker Desktop was stopped
+  initially and was started for these checks.
+- 252 backend tests passed in 177.68 s with zero skips. Plain and mock
+  scenarios passed 3/3 each. Tests cover changed, missing, oversized and
+  redirected files, negative grading, pair identity, access and revocation.
+  Six original synthetic probe variants checked the payment target with
+  the backend policy. A focused test found an oversized report classified
+  as missing. The loader now reports failed verification and the gate passed.
+- The [offline commands](evaluation.md#reproduce-the-checks-offline)
+  verified 45 turns, 1,171 supervised tokens and a maximum input of 912
+  tokens. Neither model inference nor training was required. No benchmark
+  modules or held-out examples were used.
+- `npm.cmd --prefix web run build` passed. Edge passed 11 browser tests
+  plus 15 response-timing checks, including overlapping submissions, lost
+  responses, a single matching receipt after reload, and paired navigation.
+  The evaluation view fit ten widths between 320 and 1440 px. Reviewed the
+  synthetic previews, increased contrast behind the verification label and
+  aligned the mobile queue totals. Reran all   26 checks successfully.
+
+## 2026-12-20 — VS Code Copilot evaluation focus correction
+
+- Fixed paired-case keyboard focus in `web/evaluations.tsx`. Before Next or
+  Previous becomes disabled at a boundary, focus moves to the paired-case
+  selector. Middle navigation retains focus on the active direction button.
+- Strengthened `web/console.spec.js` to verify middle navigation, advancement
+  to the final regression, visible selector focus, reload and Back restoration.
+- Verification: `npm run build` passed with TypeScript and Vite. The isolated
+  evaluation scenario passed 4/4, and the complete Feature 8 browser gate
+  passed 26/26 checks (eight workflows, three evaluation/provider tests and
+  15 response-timing checks). Existing Lucide and Starlette warnings remain.
+- No backend, provider, catalog, scoring or database behavior changed. No
+  staging, commits, live inference or Feature 9 work.
+  Existing Lucide build and Starlette test warnings remain.
+- The local database was disposable. No persistent migrations, paid
+  investigation calls, hosted Linux, live OIDC or external publication.
+  Suggested review units are the evidence and backend checks, then the
+  console, browser coverage and documentation. No Git writes or Feature 9.

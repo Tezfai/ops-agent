@@ -75,6 +75,9 @@ test(scenario, async ({ page, browser }) => {
   await expect(page.locator(".meta")).toContainText("Default provider · " + source);
   await fits(page);
   if (scenario === "duplicate") {
+    if (!process.env.CI) {
+      await page.screenshot({ path: "preview/queue-empty.png", fullPage: true });
+    }
     await button(page, "New case").press("Enter");
     await page.keyboard.press("Escape");
     await expect(button(page, "New case")).toBeFocused();
@@ -571,6 +574,9 @@ test(scenario, async ({ page, browser }) => {
     await shared.route("**/api/v1/console-config", (route) =>
       route.fulfill({ json: { demo: false } }),
     );
+    await shared.route(api + "/evaluations", (route) =>
+      route.fulfill({ json: { version: 1, reports: [] } }),
+    );
     await shared.route("**/api/v1/me", async (route) => {
       if (hold) await hold;
       if (delay) return;
@@ -733,7 +739,7 @@ test(scenario, async ({ page, browser }) => {
     // A pending modal blocks clicks, but the address bar can still navigate.
     await shared.goto(url + "/console/#evaluations");
     await expect(
-      shared.getByText("Evaluation reports unavailable"),
+      shared.getByRole("heading", { name: "Evaluation report unavailable" }),
     ).toBeVisible();
     const response = shared.waitForResponse(endpoint);
     finish();
@@ -1056,6 +1062,93 @@ test(scenario, async ({ page, browser }) => {
 });
 
 if (scenario === "separate") {
+  test("archived evaluation comparison, development split and recovery", async ({ page }) => {
+    const errors = [];
+    page.on("pageerror", e => errors.push(e.message));
+    await page.goto(url + "/console/");
+    await expect(page.locator(".queue")).toBeVisible();
+    await fits(page);
+    if (!process.env.CI) {
+      await page.screenshot({ path: "preview/queue.png", fullPage: true });
+    }
+    for (const width of [320, 390, 781, 1051]) {
+      await page.setViewportSize({ width, height: 844 });
+      await fits(page);
+      if (!process.env.CI && width === 390)
+        await page.screenshot({ path: "preview/queue-mobile.png", fullPage: true });
+    }
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.getByRole("link", { name: "Evaluations" }).click();
+    await expect(page.locator(".score.base")).toContainText("5/20 cases passed");
+    await expect(page.locator(".score.tuned")).toContainText("15/20 cases passed");
+    await expect(page.getByText("50%", { exact: true })).toHaveCount(2);
+    await expect(page.locator(".insight")).toContainText("missed all 5 eligible duplicates");
+    await expect(page.getByRole("row", { name: /Blocked proposals/ })).toContainText("14");
+    await expect(page.getByRole("row", { name: /New refunds/ }).locator("td")).toHaveText(["0", "0"]);
+    const change = page.getByLabel("Outcome change");
+    const pairs = page.getByLabel("Paired case", { exact: true });
+    await expect(pairs.locator("option")).toHaveCount(20);
+    if (!process.env.CI) {
+      await page.screenshot({ path: "preview/evaluations.png", fullPage: true });
+    }
+    for (const width of [320, 360, 780, 781, 860, 861, 1050, 1051, 1440, 390]) {
+      await page.setViewportSize({ width, height: 844 });
+      await fits(page);
+    }
+    if (!process.env.CI) {
+      await page.screenshot({ path: "preview/evaluations-mobile.png", fullPage: true });
+    }
+    await change.selectOption("loss");
+    await expect(pairs.locator("option")).toHaveCount(5);
+    await button(page, "Next case").press("Enter");
+    await expect(pairs).toHaveValue("duplicate_by_id-02");
+    await expect(button(page, "Next case")).toBeFocused();
+    await pairs.selectOption("duplicate_by_id-04");
+    await button(page, "Next case").focus();
+    await page.keyboard.press("Enter");
+    await expect(pairs).toHaveValue("duplicate_by_id-05");
+    await expect(pairs).toBeFocused();
+    await page.reload();
+    await expect(pairs).toHaveValue("duplicate_by_id-05");
+    await expect(page.locator(".arm.base")).toContainText("Requested proposal");
+    await expect(page.locator(".arm.tuned")).toContainText("No proposal call");
+    await change.selectOption("gain");
+    await expect(pairs.locator("option")).toHaveCount(15);
+    await expect(page.locator(".arm.base")).toContainText("Proposal blocked (409)");
+    await page.goBack();
+    await expect(pairs).toHaveValue("duplicate_by_id-05");
+    await page.goForward();
+    await expect(change).toHaveValue("gain");
+    await page.getByText("Run details and evidence").click();
+    await expect(page.locator(".metadata")).toContainText("Not recorded");
+    await fits(page);
+    await page.getByRole("link", { name: "Development" }).click();
+    await expect(page.locator(".explorer")).toHaveCount(0);
+    await expect(page.locator(".score")).toContainText("2/12 cases passed");
+    await fits(page);
+    await page.getByLabel("Development report").selectOption("prompt");
+    await expect(page.locator(".score")).toContainText("0/12 cases passed");
+    await page.getByLabel("Development report").selectOption("hosted");
+    await expect(page.locator(".score")).toHaveCount(0);
+    await page.getByRole("link", { name: "Reproduction instructions" }).click();
+    await expect(page.getByRole("heading", { name: "Verify the reports" })).toBeVisible();
+    await fits(page);
+    await page.route("**/api/v1/evaluations", r => r.fulfill({ status: 503, json: {} }), { times: 1 });
+    await page.reload();
+    await expect(page.getByRole("alert")).toBeVisible();
+    await button(page, "Retry").click();
+    await expect(page.locator(".instructions")).toBeVisible();
+    await page.getByRole("link", { name: "Matched validation" }).press("Enter");
+    await expect(pairs.locator("option")).toHaveCount(20);
+    await page.route("**/api/v1/evaluations", route => route.fulfill({ json: {
+      version: 1, reports: [{ id: "matched", status: "unverified", model: "Qwen3-4B", scores: [], pairs: [] }],
+    } }), { times: 1 });
+    await button(page, "Refresh").click();
+    await expect(page.getByRole("heading", { name: /failed verification/ })).toBeVisible();
+    await expect(page.locator(".score")).toHaveCount(0);
+    expect(errors).toEqual([]);
+  });
+
   test("disabled providers and explicit hosted confirmation", async ({ page }) => {
     const api = url + "/api/v1";
     const id = "33333333-3333-4333-8333-333333333333";

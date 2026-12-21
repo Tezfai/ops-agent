@@ -106,6 +106,49 @@ def pending_count(engine):
                               .where(RefundProposal.status == "pending"))
 
 
+def test_catalog_is_read_only_and_scoped_to_human_roles(client, database):
+    url = "/api/v1/evaluations"
+    for role in ("analyst", "reviewer", "auditor"):
+        response = client.get(url, headers={"X-Demo-Persona": role})
+        assert response.status_code == 200 and response.headers["cache-control"] == "no-store"
+        assert len(response.json()["reports"][0]["pairs"]) == 20
+        for value in ("customer_id", "payment_method", "instructions", "pilot-runs", "messages", "arguments"):
+            assert value not in response.text
+    assert client.get(url, headers={"X-Demo-Persona": "worker"}).status_code == 403
+    assert client.get(url, headers={"X-Demo-Persona": ""}).status_code == 401
+    assert client.post(url).status_code == 405
+    assert client.get(url + "/arbitrary").status_code == 404
+    response = client.get(url, params={"path": "private-canary"})
+    assert response.status_code == 422 and "canary" not in response.text
+    assert pending_count(database[0]) == refund_count(database[0]) == 0
+
+
+def test_catalog_rechecks_membership(database, shared):
+    browser = shared("a")
+    assert browser.get("/api/v1/evaluations").status_code == 200
+    with Session(database[0]) as session, session.begin():
+        session.query(Membership).filter_by(subject="a").delete()
+    assert browser.get("/api/v1/evaluations").status_code == 403
+
+
+@pytest.mark.parametrize("variant", range(6))
+def test_diagnostic_probes_use_server_policy(database, variant):
+    from dataclasses import asdict
+    from ops_agent.policy import evaluate
+    from scripts.evaluation_probes import probes
+
+    probe = list(probes())[variant]
+    with Session(database[0]) as session, session.begin():
+        for invoice_id in {p.invoice_id for p in probe.evidence}:
+            session.add(Invoice(id=invoice_id, customer_id=DEMO_CUSTOMER_ID, amount_cents=3600, currency="CAD"))
+        session.flush()
+        payments = [Payment(**asdict(p)) for p in probe.evidence]
+        session.add_all(payments)
+        session.flush()
+        eligible = [p.id for p in payments if evaluate(session, p, session.get_one(Invoice, p.invoice_id)).eligible]
+        assert eligible == ([probe.expected_target] if probe.expected_target else [])
+
+
 def add_capture(engine, name, day, status="captured", invoice="duplicate-invoice"):
     with Session(engine) as session, session.begin():
         session.add(Payment(id=demo_id(name), invoice_id=demo_id(invoice), amount_cents=2900, currency="CAD",

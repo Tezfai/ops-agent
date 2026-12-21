@@ -34,6 +34,10 @@
   disabled in routine checks except through in-memory test transports.
   To isolate response timing without Docker or a browser, run
   `npm.cmd --prefix web test -- response-body.spec.js --workers=1`.
+- Evaluation checks use the tracked sanitized archive and development
+  reports. Keep the API independent of private pilot files and training
+  packages. Run `python -B -m scripts.diagnose_qlora` for a read-only audit.
+  See docs/evaluation.md before interpreting scores or missing evidence.
 
 ## Handoff and local review workflow
 

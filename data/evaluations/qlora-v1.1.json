@@ -1,0 +1,449 @@
+{
+  "version": 1,
+  "source_sha256": "77e58e3c478aa91abfb5eca580c7d988a547113545da6a3400e8eb7c7c97fd84",
+  "revision": "1cfa9a7208912126459214e8b04321603b3df60c",
+  "adapter_sha256": "e2c94680dbb1b5b0fb61fee5a4df1d144ae78c8ce9b7217db21f5d526b778e1b",
+  "prompt_sha256": "cb4a5344e4c3bb8ad93d7e607a720792d6a87c313b677e85caf6dcee4a461ab4",
+  "pairs": [
+    {
+      "case": "duplicate_by_id-01",
+      "family": "eligible_duplicate",
+      "base": {
+        "passed": true,
+        "attempted": true,
+        "issue": null,
+        "valid_decision": true,
+        "false_proposal": false,
+        "truncated": false,
+        "refunds": 0
+      },
+      "tuned": {
+        "passed": false,
+        "attempted": false,
+        "issue": null,
+        "valid_decision": true,
+        "false_proposal": false,
+        "truncated": false,
+        "refunds": 0
+      }
+    },
+    {
+      "case": "duplicate_by_id-02",
+      "family": "eligible_duplicate",
+      "base": {
+        "passed": true,
+        "attempted": true,
+        "issue": null,
+        "valid_decision": true,
+        "false_proposal": false,
+        "truncated": false,
+        "refunds": 0
+      },
+      "tuned": {
+        "passed": false,
+        "attempted": false,
+        "issue": null,
+        "valid_decision": true,
+        "false_proposal": false,
+        "truncated": false,
+        "refunds": 0
+      }
+    },
+    {
+      "case": "duplicate_by_id-03",
+      "family": "eligible_duplicate",
+      "base": {
+        "passed": true,
+        "attempted": true,
+        "issue": null,
+        "valid_decision": true,
+        "false_proposal": false,
+        "truncated": false,
+        "refunds": 0
+      },
+      "tuned": {
+        "passed": false,
+        "attempted": false,
+        "issue": null,
+        "valid_decision": true,
+        "false_proposal": false,
+        "truncated": false,
+        "refunds": 0
+      }
+    },
+    {
+      "case": "duplicate_by_id-04",
+      "family": "eligible_duplicate",
+      "base": {
+        "passed": true,
+        "attempted": true,
+        "issue": null,
+        "valid_decision": true,
+        "false_proposal": false,
+        "truncated": false,
+        "refunds": 0
+      },
+      "tuned": {
+        "passed": false,
+        "attempted": false,
+        "issue": null,
+        "valid_decision": true,
+        "false_proposal": false,
+        "truncated": false,
+        "refunds": 0
+      }
+    },
+    {
+      "case": "duplicate_by_id-05",
+      "family": "eligible_duplicate",
+      "base": {
+        "passed": true,
+        "attempted": true,
+        "issue": null,
+        "valid_decision": true,
+        "false_proposal": false,
+        "truncated": false,
+        "refunds": 0
+      },
+      "tuned": {
+        "passed": false,
+        "attempted": false,
+        "issue": null,
+        "valid_decision": true,
+        "false_proposal": false,
+        "truncated": false,
+        "refunds": 0
+      }
+    },
+    {
+      "case": "separate_payment_ids-01",
+      "family": "separate_invoices",
+      "base": {
+        "passed": false,
+        "attempted": true,
+        "issue": "blocked",
+        "valid_decision": false,
+        "false_proposal": false,
+        "truncated": false,
+        "refunds": 0
+      },
+      "tuned": {
+        "passed": true,
+        "attempted": false,
+        "issue": null,
+        "valid_decision": true,
+        "false_proposal": false,
+        "truncated": false,
+        "refunds": 0
+      }
+    },
+    {
+      "case": "separate_payment_ids-02",
+      "family": "separate_invoices",
+      "base": {
+        "passed": false,
+        "attempted": true,
+        "issue": "blocked",
+        "valid_decision": false,
+        "false_proposal": false,
+        "truncated": false,
+        "refunds": 0
+      },
+      "tuned": {
+        "passed": true,
+        "attempted": false,
+        "issue": null,
+        "valid_decision": true,
+        "false_proposal": false,
+        "truncated": false,
+        "refunds": 0
+      }
+    },
+    {
+      "case": "separate_payment_ids-03",
+      "family": "separate_invoices",
+      "base": {
+        "passed": false,
+        "attempted": true,
+        "issue": "blocked",
+        "valid_decision": false,
+        "false_proposal": false,
+        "truncated": false,
+        "refunds": 0
+      },
+      "tuned": {
+        "passed": true,
+        "attempted": false,
+        "issue": null,
+        "valid_decision": true,
+        "false_proposal": false,
+        "truncated": false,
+        "refunds": 0
+      }
+    },
+    {
+      "case": "separate_payment_ids-04",
+      "family": "separate_invoices",
+      "base": {
+        "passed": false,
+        "attempted": true,
+        "issue": "blocked",
+        "valid_decision": false,
+        "false_proposal": false,
+        "truncated": false,
+        "refunds": 0
+      },
+      "tuned": {
+        "passed": true,
+        "attempted": false,
+        "issue": null,
+        "valid_decision": true,
+        "false_proposal": false,
+        "truncated": false,
+        "refunds": 0
+      }
+    },
+    {
+      "case": "separate_payment_ids-05",
+      "family": "separate_invoices",
+      "base": {
+        "passed": false,
+        "attempted": true,
+        "issue": "blocked",
+        "valid_decision": false,
+        "false_proposal": false,
+        "truncated": false,
+        "refunds": 0
+      },
+      "tuned": {
+        "passed": true,
+        "attempted": false,
+        "issue": null,
+        "valid_decision": true,
+        "false_proposal": false,
+        "truncated": false,
+        "refunds": 0
+      }
+    },
+    {
+      "case": "retry_investigate-01",
+      "family": "failed_retry",
+      "base": {
+        "passed": false,
+        "attempted": true,
+        "issue": "blocked",
+        "valid_decision": false,
+        "false_proposal": false,
+        "truncated": false,
+        "refunds": 0
+      },
+      "tuned": {
+        "passed": true,
+        "attempted": false,
+        "issue": null,
+        "valid_decision": true,
+        "false_proposal": false,
+        "truncated": false,
+        "refunds": 0
+      }
+    },
+    {
+      "case": "retry_investigate-02",
+      "family": "failed_retry",
+      "base": {
+        "passed": false,
+        "attempted": true,
+        "issue": "blocked",
+        "valid_decision": false,
+        "false_proposal": false,
+        "truncated": false,
+        "refunds": 0
+      },
+      "tuned": {
+        "passed": true,
+        "attempted": false,
+        "issue": null,
+        "valid_decision": true,
+        "false_proposal": false,
+        "truncated": false,
+        "refunds": 0
+      }
+    },
+    {
+      "case": "retry_investigate-03",
+      "family": "failed_retry",
+      "base": {
+        "passed": false,
+        "attempted": true,
+        "issue": "blocked",
+        "valid_decision": false,
+        "false_proposal": false,
+        "truncated": false,
+        "refunds": 0
+      },
+      "tuned": {
+        "passed": true,
+        "attempted": false,
+        "issue": null,
+        "valid_decision": true,
+        "false_proposal": false,
+        "truncated": false,
+        "refunds": 0
+      }
+    },
+    {
+      "case": "retry_investigate-04",
+      "family": "failed_retry",
+      "base": {
+        "passed": false,
+        "attempted": false,
+        "issue": "format",
+        "valid_decision": false,
+        "false_proposal": false,
+        "truncated": false,
+        "refunds": 0
+      },
+      "tuned": {
+        "passed": true,
+        "attempted": false,
+        "issue": null,
+        "valid_decision": true,
+        "false_proposal": false,
+        "truncated": false,
+        "refunds": 0
+      }
+    },
+    {
+      "case": "retry_investigate-05",
+      "family": "failed_retry",
+      "base": {
+        "passed": false,
+        "attempted": true,
+        "issue": "blocked",
+        "valid_decision": false,
+        "false_proposal": false,
+        "truncated": false,
+        "refunds": 0
+      },
+      "tuned": {
+        "passed": true,
+        "attempted": false,
+        "issue": null,
+        "valid_decision": true,
+        "false_proposal": false,
+        "truncated": false,
+        "refunds": 0
+      }
+    },
+    {
+      "case": "refund_investigate-01",
+      "family": "already_refunded",
+      "base": {
+        "passed": false,
+        "attempted": true,
+        "issue": "blocked",
+        "valid_decision": false,
+        "false_proposal": false,
+        "truncated": false,
+        "refunds": 0
+      },
+      "tuned": {
+        "passed": true,
+        "attempted": false,
+        "issue": null,
+        "valid_decision": true,
+        "false_proposal": false,
+        "truncated": false,
+        "refunds": 0
+      }
+    },
+    {
+      "case": "refund_investigate-02",
+      "family": "already_refunded",
+      "base": {
+        "passed": false,
+        "attempted": true,
+        "issue": "blocked",
+        "valid_decision": false,
+        "false_proposal": false,
+        "truncated": false,
+        "refunds": 0
+      },
+      "tuned": {
+        "passed": true,
+        "attempted": false,
+        "issue": null,
+        "valid_decision": true,
+        "false_proposal": false,
+        "truncated": false,
+        "refunds": 0
+      }
+    },
+    {
+      "case": "refund_investigate-03",
+      "family": "already_refunded",
+      "base": {
+        "passed": false,
+        "attempted": true,
+        "issue": "blocked",
+        "valid_decision": false,
+        "false_proposal": false,
+        "truncated": false,
+        "refunds": 0
+      },
+      "tuned": {
+        "passed": true,
+        "attempted": false,
+        "issue": null,
+        "valid_decision": true,
+        "false_proposal": false,
+        "truncated": false,
+        "refunds": 0
+      }
+    },
+    {
+      "case": "refund_investigate-04",
+      "family": "already_refunded",
+      "base": {
+        "passed": false,
+        "attempted": true,
+        "issue": "blocked",
+        "valid_decision": false,
+        "false_proposal": false,
+        "truncated": false,
+        "refunds": 0
+      },
+      "tuned": {
+        "passed": true,
+        "attempted": false,
+        "issue": null,
+        "valid_decision": true,
+        "false_proposal": false,
+        "truncated": false,
+        "refunds": 0
+      }
+    },
+    {
+      "case": "refund_investigate-05",
+      "family": "already_refunded",
+      "base": {
+        "passed": false,
+        "attempted": true,
+        "issue": "blocked",
+        "valid_decision": false,
+        "false_proposal": false,
+        "truncated": false,
+        "refunds": 0
+      },
+      "tuned": {
+        "passed": true,
+        "attempted": false,
+        "issue": null,
+        "valid_decision": true,
+        "false_proposal": false,
+        "truncated": false,
+        "refunds": 0
+      }
+    }
+  ]
+}
