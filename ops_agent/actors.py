@@ -74,6 +74,22 @@ def csrf_token(settings: Settings, handle: str) -> str:
     return hmac.new(settings.session_secret.reveal().encode(), b"csrf:" + handle.encode(), "sha256").hexdigest()
 
 
+def shared_origin_allowed(request: Request, settings: Settings) -> bool:
+    """Use the socket peer, never an address or host supplied in a forwarding header."""
+    host = urlsplit(settings.oidc_redirect_uri).netloc
+    if request.headers.getlist("host") != [host]:
+        return False
+    if request.scope["scheme"] == "https":
+        return True
+    peer = request.client.host if request.client else None
+    if (request.scope["scheme"] == "http" and peer in settings.trusted_proxy_ips
+            and request.headers.getlist("x-forwarded-proto") == ["https"]):
+        # Uvicorn proxy handling stays off. Only the scheme is delegated.
+        request.scope["scheme"] = "https"
+        return True
+    return False
+
+
 def check_origin(request: Request, settings: Settings) -> None:
     origin = request.headers.get("origin")
     allowed = "https://" + urlsplit(settings.oidc_redirect_uri).netloc

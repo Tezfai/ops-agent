@@ -2,8 +2,13 @@
 **Engineering handoff • 13 December 2026 • Tezfai/ops-agent • version 1**
 
 > Local project plan. Read AGENTS.md and the [resume checkpoint](docs/implementation-status.md)
-> first. Feature 6 (guide M5) is ready for local owner review. Stop for review before each next feature.
+> first. Feature 10 (guide M9) completes the planned local handoff. Stop for owner review.
 > The owner handles all Git writes. Historical measurements below are separate from current verification.
+
+**Start the current product** with the [clean setup](README.md#operator-console)
+and [three-minute demo](docs/demo.md). See [architecture](docs/architecture.md)
+for implemented boundaries and [owner setup](docs/owner-setup.md) for
+optional integrations. No new key is required.
 
 ## 1. Working agreement
 
@@ -89,7 +94,7 @@ Do not create parallel implementations to match this tree. Keep the original gat
 | Local inference | Existing Ollama adapter, explicitly selected | Start local Ollama with the installed model. Check the configured model ID and digest. No hosted key. |
 | Hosted inference | Existing OpenAI adapter, disabled by default | Owner supplies a project key and enables usage explicitly. Treat calls as billable. Synthetic data only. |
 | Reviewer identity | Local seeded actors in local-only demo | For shared use configure an OIDC provider, e.g. self-hosted Keycloak. No paid identity SaaS required. |
-| CI | Backend GitHub Actions and local verify command before Feature 6. Add Playwright with the console | Owner checks repository permissions and included minutes before enabling paid usage. No provider keys in CI. |
+| CI | Backend verification, Playwright and isolated image recovery. Offline training utilities are opt-in. | Owner checks repository permissions and included minutes before enabling paid usage. No provider keys in CI. |
 | Monitoring | Structured logs and local metrics | Optional local OpenTelemetry collector. Do not require an external dashboard. |
 
 Configuration contract: preserve existing variable names wherever possible. These are proposed defaults, not claims about the current code. Provide a single typed settings loader and an updated .env.example. Do not edit the owner's .env. Avoid loading settings at import time in unrelated training utilities.
@@ -187,7 +192,8 @@ Treat the following as logical operations. Keep compatible existing endpoints; d
 | POST /api/v1/proposals/{id}/approve | Human reviewer only. Require version and Idempotency-Key. Return canonical simulated refund receipt. |
 | POST /api/v1/proposals/{id}/reject | Human reviewer only. Require version and reason code. No ledger change. |
 | GET /api/v1/cases/{id}/events | Scoped chronological activity with stable pagination. |
-| GET /health/live and /health/ready | Liveness checks process only. Readiness checks database and schema compatibility with a short timeout. Do not invoke a paid model. |
+| GET /health/live and /health/ready | Liveness checks the process. Readiness checks the database and schema head. Shared mode also requires API grants and worker progress. |
+| GET /health/worker | Check worker polls, queued age and expired leases independently without invoking a model. Keep probes private at ingress. |
 
 Example request after the reviewer has read version 3:
 
@@ -401,10 +407,10 @@ Use explicit safe test paths and check collection hooks. Keep training, hosted, 
 
 ## 13. Operations, CI and recovery
 
-The backend portion of M8 moved ahead of Feature 6. See
-[backend verification](README.md#backend-verification). Confirm the first
-hosted run after owner publication. Feature 6 adds the TypeScript build and isolated Chromium checks.
-Backend lint expansion, packaging and recovery drills remain on the roadmap.
+Feature 9 completes the local M8 checks. See the [operations runbook](docs/operations.md)
+for commands, measurements and the deployment checklist. GitHub Actions uses
+the same disposable database and image gates as local verification. Its
+hosted Linux execution still needs confirmation after owner publication.
 
 Provide a reproducible local start path. Prefer scripts/dev.ps1 with explicit doctor, setup, start, test and stop operations, plus documented equivalent commands for Linux. Resolve paths relative to the project, do not depend on a globally activated Python, check exit codes and clean up only processes created by the script. Never replace .env. Setup should explain prerequisites, create isolated dependencies, start local PostgreSQL, wait for readiness, migrate, seed and print the local URL. Start should not reseed every time. Stop must preserve data. Keep destructive demo reset separate, guarded and limited to the named local demo instance.
 
@@ -418,13 +424,30 @@ Prepare a non-root container build for API and worker, with frontend assets buil
 
 ## 14. Implementation sequence and checkpoints
 
-**2026-12-20 handoff.** Feature 7 is in `10826af`. Feature 8 (M7)
-adds the evaluation catalog, offline QLoRA diagnostic and glass console.
-See the [working API](docs/investigations.md), [diagnostic](docs/evaluation.md)
-and [checkpoint](docs/implementation-status.md). Migration head remains
-`0007_run_providers`. Stop for owner review before Feature 9 (M8),
-which covers packaging, recovery and remaining CI work. Live provider
-compatibility remains unverified.
+**2026-12-22 verification.** The owner's last commit is `6992ca4` (Feature 8).
+The current working tree includes Feature 9 (operations and recovery)
+and Feature 10 (handoff and repeatable demo). The guide numbers M0–M9
+map to the [project's numbered features](docs/implementation-status.md#7-feature-plan-and-progress).
+The production hardening pass adds `0008_runtime_health` after
+`0007_run_providers`. It adds protected lock columns and disposable worker
+heartbeats. Reviewed service grants are a separate owner step.
+
+**Local demo verified** on Windows from a fresh install with temporary
+PostgreSQL, the mock worker and Edge. The console groups the target pair
+and preserves the original receipt. The worker asks for clarification
+when the evidence contradicts a negative answer or leaves several pairs.
+The approval policy checks refunds on both captures even after a correction
+reverses their order. The [checkpoint](docs/implementation-status.md)
+records the test boundary and suggested review units. The original plan
+ends here. Hosted Actions, live OIDC, live models and shared deployment
+remain unverified. Any expansion or publication needs an owner decision.
+
+**Release decision on 22 December.** Keep the simulation local. The
+[hardening pass](docs/operations.md#production-hardening-on-2026-12-22)
+addresses all three findings from the production check. Test the exact
+ingress peer and public Host, non-owner logins and worker alerts together
+on an approved staging target before release. A green readiness probe
+alone cannot establish a working OIDC login or delivered alert.
 
 
 Complete one working path before broadening scope. At every checkpoint run the smallest meaningful verification, record results and continue. A blocked optional integration should not delay local work.
@@ -445,6 +468,13 @@ Complete one working path before broadening scope. At every checkpoint run the s
 If available time is limited, preserve a runnable application at every boundary. Never mark a stage complete on the strength of generated files alone. Stop before external provisioning, paid requests, live training or release. Do not leave a half-integrated provider as the default.
 
 ## 15. Handoff and definition of done
+
+The implementation evidence for this section is in the
+[demo and screenshots](docs/demo.md), [architecture and approval rules](docs/architecture.md),
+[operator runbook](docs/operations.md), [integration checklist](docs/owner-setup.md),
+[evaluation limits](docs/evaluation.md) and [status log](docs/implementation-status.md).
+Run `./scripts/dev.ps1 demo-check` after building the console to rehearse
+the sequence without touching a persistent volume.
 
 Create or update README.md with a short product description, one architecture diagram, exact clean-start commands and a link to detailed docs. Include docs/architecture.md, docs/operations.md, docs/owner-setup.md, docs/evaluation.md and docs/implementation-status.md or equivalent existing locations. Document why approval is separate, why the adapter stays experimental and what a blocked tool call means. Include actual screenshots after browser verification, never screenshots containing credentials.
 

@@ -5,6 +5,11 @@ on:
   push:
     branches: [main]
   workflow_dispatch:
+    inputs:
+      training_utilities:
+        description: Run the offline training utility checks without model weights
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -16,7 +21,7 @@ concurrency:
 jobs:
   backend:
     runs-on: ubuntu-24.04
-    timeout-minutes: 15
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
@@ -38,27 +43,40 @@ jobs:
           npm ci
           npm run build
           npx playwright install --with-deps chromium
-      - name: Verify migrations, backend, scenarios and browser workflow
-        shell: bash
+      - name: Check the PowerShell launcher with a simulated Docker CLI
+        shell: pwsh
+        run: ./tests/test_dev.ps1
+      - name: Verify lint, migrations, backend and scenarios
+        run: python -B -m scripts.local_checks verify
+      - name: Verify browser workflow
+        run: python -B -m scripts.local_checks browser
+      - name: Rehearse the three-minute demo on a fresh database
+        run: python -B -m scripts.demo --check
+      - name: Check non-root image, recovery, shared roles and worker alerts
+        run: python -B -m scripts.recovery --build
+
+  training-utilities:
+    if: github.event_name == 'workflow_dispatch' && inputs.training_utilities
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    env:
+      HF_HUB_OFFLINE: '1'
+      PYTHON_DOTENV_DISABLED: '1'
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
+        with:
+          python-version: '3.13.5'
+      - name: Install backend and test dependencies only
         run: |
-          set -euo pipefail
-          POSTGRES_PASSWORD="$(openssl rand -hex 32)"
-          export POSTGRES_PASSWORD
-          echo "::add-mask::$POSTGRES_PASSWORD"
-          container=$(docker run -d --rm -p 127.0.0.1:5432:5432 \
-            -e POSTGRES_PASSWORD -e POSTGRES_DB=ops_agent_test \
-            --health-cmd='pg_isready -h 127.0.0.1 -U postgres -d ops_agent_test' \
-            --health-interval=2s --health-timeout=3s --health-retries=30 \
-            postgres:17.12-alpine3.25@sha256:af0fdbc877fc571fd90e131fc083cd84b6ab35e2123a34192592c016cffb8428)
-          trap 'docker stop "$container" >/dev/null' EXIT
-          for _ in {1..40}; do
-            state=$(docker inspect -f '{{.State.Health.Status}}' "$container")
-            if [[ "$state" == healthy ]]; then break; fi
-            sleep 2
-          done
-          [[ "$state" == healthy ]] || { echo "PostgreSQL did not become ready"; exit 1; }
-          export TEST_DATABASE_URL="postgresql://postgres:$POSTGRES_PASSWORD@127.0.0.1:5432/ops_agent_test"
-          unset POSTGRES_PASSWORD
-          export OPS_AGENT_TEST_USE_DEV_DATABASE=1
-          python -m scripts.verify_backend
-          python -m scripts.browser_checks
+          python -m pip install -c .github/backend-constraints.txt -e '.[test]'
+          python -m pip check
+      - name: Check frozen exports and training utilities offline
+        run: |
+          python -B -m scripts.diagnose_qlora
+          python -B -m pytest -q -p no:cacheprovider \
+            tests/test_training_pilot.py::test_padding_is_never_supervised \
+            tests/test_training_pilot.py::test_fixture_helpers_do_not_import_benchmark_modules \
+            tests/test_training_pilot.py::test_grade_checks_persisted_target_and_no_new_refunds

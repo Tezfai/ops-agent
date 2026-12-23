@@ -20,9 +20,27 @@
 
 ## Verification
 
+- For a repeatable walkthrough, follow docs/demo.md. Build the console and
+  run `./scripts/dev.ps1 demo-check` to check both roles, the ledger and
+  evaluation regressions on a fresh database. Use `./scripts/dev.ps1 demo`
+  for an interactive session. Never reset a saved volume for a rehearsal.
+  Keep web/demo-check.mjs bound to its own temporary server. Review any
+  captured images for synthetic content before copying them into docs.
+  Keep case, proposal and receipt screenshots from the same rehearsal.
 - Run `./scripts/dev.ps1 verify` with local Docker for backend CI parity.
+  Keep Docker context and database isolation covered by `tests/test_dev.ps1`.
+  Verify that inherited database routing cannot redirect the disposable
+  gates or demo, including when invoking their Python modules directly.
   Keep the explicit safe test selection in scripts/verify_backend.py.
   Never point it at a shared database or use paid inference in CI.
+- Run `./scripts/dev.ps1 recovery` for packaging, operational or recovery
+  changes. See docs/operations.md for Linux commands. Keep the drill on
+  isolated, temporary containers. Never restore over the demo volume.
+  Preserve the shared-mode checks with separate API and worker roles.
+  Cover denied writes, successful row locks, stale or missing polls and
+  the single receipt after replay. Exclude heartbeat data from restores.
+  Keep Uvicorn proxy processing disabled. Only the shared application can
+  trust a replaced HTTPS scheme from an explicitly listed socket peer.
 - For console changes run `npm.cmd --prefix web ci` on a fresh checkout,
   then `./scripts/dev.ps1 browser` for type checks, build and Playwright.
   Preserve separate analyst and reviewer sessions. Check for one refund
@@ -30,7 +48,8 @@
   The web build type-checks nullable API assertions in `web/api.ts`.
   Keep the queue default, requested model and last reported model distinct.
   For provider checks use synthetic HTTP fixtures. Cover the hosted budget,
-  unconfirmed responses and access changes. Keep local and hosted inference
+  unconfirmed responses, duplicate JSON fields, unsupported negative
+  decisions, multiple candidates and access changes. Keep local and hosted inference
   disabled in routine checks except through in-memory test transports.
   To isolate response timing without Docker or a browser, run
   `npm.cmd --prefix web test -- response-body.spec.js --workers=1`.
@@ -50,6 +69,9 @@
 - Keep the guide, README, status and local journal consistent with changes.
   Record verification, open risks and the next safe action in the checkpoint.
   The tracked docs must suffice for a handoff without the private journal.
+  Update the linked architecture, demo, owner setup, operations, API,
+  investigation, evaluation and experiment references when their behavior
+  changes. Keep historical results separate from new measurements.
 
 - For each batch of Codex edits, append a dated entry to the local
   `CODEX-JOURNAL.md` at the repository root. Create it if missing. List

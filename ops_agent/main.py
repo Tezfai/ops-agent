@@ -1,4 +1,5 @@
 import logging
+import time
 import uuid
 from contextlib import asynccontextmanager
 from datetime import datetime
@@ -15,13 +16,15 @@ from sqlalchemy import exists, select, text
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session, sessionmaker
 
-from ops_agent import evaluations, investigations, oidc, policy, review
+from ops_agent import evaluations, investigations, oidc, policy, review, telemetry, worker_health
 from ops_agent.actors import (
     EVIDENCE, HISTORY, PROPOSE, REVIEW, SESSION_COOKIE, Actor, ActorDenied, csrf_token, current_login, resolve_actor,
+    shared_origin_allowed,
 )
 from ops_agent.database import create_database_engine
 from ops_agent.errors import PolicyRefusal
 from ops_agent.models import Customer, Invoice, Payment, Refund, RefundProposal
+from ops_agent.runtime_access import permissions_ok
 from ops_agent.settings import load_settings
 
 logger = logging.getLogger(__name__)
@@ -88,7 +91,7 @@ class ProposalReview(ProposalDetail):
 class ReviewRequest(BaseModel):
     # Unknown fields (for example a client-supplied actor or role) are rejected, never trusted.
     model_config = ConfigDict(extra="forbid")
-    expected_version: int = Field(ge=1)
+    expected_version: int = Field(strict=True, ge=1)
 
 
 class RejectRequest(ReviewRequest):
@@ -103,6 +106,7 @@ async def lifespan(app: FastAPI):
     if hasattr(app.state, "session_factory"):
         yield
         return
+    telemetry.configure()
     engine = create_database_engine(settings.database_url.reveal())
     app.state.session_factory = sessionmaker(engine, expire_on_commit=False)
     try:
@@ -132,20 +136,44 @@ def health_live():
     return {"status": "live"}
 
 
+def unavailable(request: Request, reason: str):
+    request.state.reason = reason
+    return JSONResponse(status_code=503, content={"status": "not_ready", "reason": reason})
+
+
+@app.get("/health/worker")
+def health_worker(request: Request):
+    """Monitor queue progress independently from API liveness."""
+    try:
+        with request.app.state.session_factory() as session, session.begin():
+            session.execute(text(f"SET LOCAL statement_timeout = {READINESS_TIMEOUT_MS}"))
+            reason = worker_health.check(session, request.app.state.settings)
+    except SQLAlchemyError:
+        return unavailable(request, "database_unavailable")
+    return unavailable(request, reason) if reason else {"status": "ready"}
+
+
 @app.get("/health/ready")
 def health_ready(request: Request):
-    """Database reachable and schema at the migration head, with a short timeout."""
+    """Require the schema head, plus role and worker readiness in shared mode."""
     try:
         with request.app.state.session_factory() as session, session.begin():
             session.execute(text(f"SET LOCAL statement_timeout = {READINESS_TIMEOUT_MS}"))
             revision = None
             if session.execute(text("SELECT to_regclass('alembic_version') IS NOT NULL")).scalar_one():
                 revision = session.execute(text("SELECT version_num FROM alembic_version")).scalar_one_or_none()
+            if revision not in migration_heads():
+                return unavailable(request, "schema_not_at_head")
+            settings = getattr(request.app.state, "settings", None)
+            if settings and settings.app_env == "shared":
+                if not permissions_ok(session, "api"):
+                    return unavailable(request, "database_permissions")
+                reason = worker_health.check(session, settings)
+                if reason:
+                    return unavailable(request, reason)
     except SQLAlchemyError as exc:
         logger.warning("Readiness check failed (%s).", type(exc).__name__)
-        return JSONResponse(status_code=503, content={"status": "not_ready", "reason": "database_unavailable"})
-    if revision not in migration_heads():
-        return JSONResponse(status_code=503, content={"status": "not_ready", "reason": "schema_not_at_head"})
+        return unavailable(request, "database_unavailable")
     return {"status": "ready", "schema_revision": revision}
 
 
@@ -155,21 +183,36 @@ def get_session(request: Request):
             yield session
         except SQLAlchemyError as exc:
             session.rollback()
+            request.state.reason = "database_unavailable"
             logger.error("Database operation failed (%s).", type(exc).__name__)
             raise HTTPException(status_code=503, detail="Database operation failed.") from None
 
 
 @app.middleware("http")
 async def request_id_middleware(request: Request, call_next):
+    start = time.monotonic()
     # Always server-generated; a client-supplied request ID is never trusted.
     request.state.request_id = uuid.uuid4().hex
     length = request.headers.get("content-length", "0")
-    if request.method == "POST" and (not length.isdecimal() or len(length) > 6 or int(length) > 16384
-                                     or "transfer-encoding" in request.headers):
+    settings = getattr(request.app.state, "settings", None)
+    if (settings and settings.app_env == "shared"
+            and request.scope["path"] not in ("/health/live", "/health/ready", "/health/worker")
+            and not shared_origin_allowed(request, settings)):
+        response = await actor_denied_handler(
+            request, ActorDenied(403, "origin_denied", "The configured HTTPS origin is required."))
+    elif request.method == "POST" and (not length.isdecimal() or len(length) > 6 or int(length) > 16384
+                                       or "transfer-encoding" in request.headers):
+        request.state.reason = "body_too_large"
         response = JSONResponse(status_code=413, content={"reason": "body_too_large",
                                 "detail": "Send a fixed-length body up to 16 KiB.", "request_id": request.state.request_id})
     else:
-        response = await call_next(request)
+        try:
+            response = await call_next(request)
+        except Exception:
+            request.state.reason = "server_error"
+            telemetry.request_finished(request, start, 500)
+            raise
+    telemetry.request_finished(request, start, response.status_code)
     response.headers["X-Request-ID"] = request.state.request_id
     response.headers["Cache-Control"] = "no-store"
     response.headers["Referrer-Policy"] = "no-referrer"
@@ -182,6 +225,7 @@ def request_id(request: Request) -> str | None:
 
 @app.exception_handler(PolicyRefusal)
 async def policy_refusal_handler(request: Request, exc: PolicyRefusal):
+    request.state.reason = exc.reason
     # `detail` keeps the legacy error shape; `reason` is the machine-readable code.
     return JSONResponse(status_code=exc.status_code, content={
         "detail": exc.message, "reason": exc.reason, **exc.extra, "request_id": request_id(request)})
@@ -189,6 +233,7 @@ async def policy_refusal_handler(request: Request, exc: PolicyRefusal):
 
 @app.exception_handler(ActorDenied)
 async def actor_denied_handler(request: Request, exc: ActorDenied):
+    request.state.reason = exc.reason
     logger.warning("Access denied: request_id=%s reason=%s", request_id(request), exc.reason)
     return JSONResponse(status_code=exc.status_code, content={
         "detail": exc.message, "reason": exc.reason, "request_id": request_id(request)})
@@ -196,6 +241,7 @@ async def actor_denied_handler(request: Request, exc: ActorDenied):
 
 @app.exception_handler(RequestValidationError)
 async def validation_error(request: Request, _exc: RequestValidationError):
+    request.state.reason = "invalid_request"
     # FastAPI's default includes raw rejected inputs, including callback values.
     return JSONResponse(status_code=422, content={"detail": "Invalid request.", "reason": "invalid_request",
                                                    "request_id": request_id(request)})
@@ -400,12 +446,17 @@ def case_activity(case_id: uuid.UUID, cursor: str | None = Query(None, max_lengt
 def queue_run(case_id: uuid.UUID, request: Request, body: investigations.RunCreate,
               actor: Actor = Depends(require(PROPOSE)), session: Session = Depends(get_session)):
     login = None if actor.local else current_login(request, session)
-    return investigations.enqueue(session, actor, case_id, login, request.app.state.settings, body.provider)
+    result = investigations.enqueue(session, actor, case_id, login, request.app.state.settings, body.provider)
+    request.state.run_id = result["id"]
+    return result
 
 
 @app.get("/api/v1/runs/{run_id}", response_model=investigations.RunStatus)
-def run_status(run_id: uuid.UUID, actor: Actor = Depends(require(EVIDENCE)), session: Session = Depends(get_session)):
-    return investigations.status(session, actor, run_id)
+def run_status(run_id: uuid.UUID, request: Request, actor: Actor = Depends(require(EVIDENCE)),
+               session: Session = Depends(get_session)):
+    result = investigations.status(session, actor, run_id)
+    request.state.run_id = result["id"]
+    return result
 
 
 @app.get("/api/v1/evaluations", response_model=evaluations.Catalog)

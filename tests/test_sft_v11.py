@@ -86,12 +86,16 @@ def synthetic_export(tmp_path):
     return rows
 
 
-@pytest.mark.parametrize("tamper", ["pair", "grading_metadata", "decision"])
-def test_export_audit_rejects_bad_messages(tmp_path, tamper):
+@pytest.mark.parametrize("tamper", ["pair", "grading_metadata", "decision", "credential"])
+def test_export_audit_rejects_bad_messages(tmp_path, tamper, monkeypatch):
+    # Audit synthetic secrets in the fixture, never read an owner's configuration in CI.
+    monkeypatch.setattr("scripts.generate_sft_v11.dotenv_values", lambda path: {"API_KEY": "fixture-canary"})
     rows = synthetic_export(tmp_path)
     audit(tmp_path, 20261121)
     record = rows["validation"][0]
-    if tamper == "pair":
+    if tamper == "credential":
+        record["messages"][1]["content"] = "fixture-canary"
+    elif tamper == "pair":
         record["messages"][3]["tool_call_id"] = "wrong"
     elif tamper == "grading_metadata":
         result = json.loads(record["messages"][3]["content"])
@@ -101,7 +105,7 @@ def test_export_audit_rejects_bad_messages(tmp_path, tamper):
         record["messages"][-1]["content"] = '{"decision":"no_refund","message":"None"}'
     (tmp_path / f"{VERSION}-validation.jsonl").write_text(
         "\n".join(json.dumps(row) for row in rows["validation"]) + "\n", encoding="utf-8")
-    with pytest.raises(ValueError):
+    with pytest.raises(ValueError, match="configured credential" if tamper == "credential" else None):
         audit(tmp_path, 20261121)
 
 

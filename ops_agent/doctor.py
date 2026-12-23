@@ -109,8 +109,13 @@ def probe_local_model(settings: Settings, client: httpx.Client) -> tuple[str, st
     if not response.is_success:
         return f"reachable but /models returned HTTP {response.status_code}", None
     try:
-        ids = {item.get("id") for item in response.json().get("data", []) if isinstance(item, dict)}
-    except (ValueError, AttributeError):
+        models = response.json().get("data")
+        if not isinstance(models, list) or any(
+            not isinstance(item, dict) or not isinstance(item.get("id"), str) for item in models
+        ):
+            raise ValueError
+        ids = {item["id"] for item in models}
+    except (ValueError, AttributeError, RecursionError):
         return "reachable but /models returned an unexpected body", None
     listed = settings.small_model in ids
     summary = "connected; model listed" if listed else "connected; configured SMALL_MODEL is not listed"
@@ -119,12 +124,15 @@ def probe_local_model(settings: Settings, client: httpx.Client) -> tuple[str, st
         parsed = urlsplit(base)
         try:
             tags = client.get(urlunsplit((parsed.scheme, parsed.netloc, "/api/tags", "", "")))
-            for model in tags.json().get("models", []) if tags.is_success else []:
+            models = tags.json().get("models") if tags.is_success else []
+            if not isinstance(models, list):
+                raise ValueError
+            for model in models:
                 if isinstance(model, dict) and model.get("name") == settings.small_model:
                     value = str(model.get("digest", "")).removeprefix("sha256:")
                     if re.fullmatch(r"[0-9a-fA-F]{64}", value):
                         digest = value.lower()
-        except (httpx.HTTPError, ValueError, AttributeError):
+        except (httpx.HTTPError, ValueError, AttributeError, RecursionError):
             digest = None
     return summary, digest
 

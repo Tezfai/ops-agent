@@ -135,7 +135,8 @@ def token_audit(root, records, report):
             require(tok.eos_token_id in labels[first:] and target.endswith("<|im_end|>\n"))
             if example["kind"] == "tool_call":
                 match = re.fullmatch(r"<tool_call>\s*(.*?)\s*</tool_call><\|im_end\|>\n", target, re.S)
-                require(match)
+                if match is None:
+                    raise ValueError("Unexpected pilot tool call format")
                 call = json.loads(match.group(1))
                 action = call["name"]
                 require(isinstance(call["arguments"], dict))

@@ -77,7 +77,7 @@ def test_portable_audit_does_not_require_private_artifacts_or_rewrite_inputs(tmp
     assert findings["after_list"] == {"propose_refund": 5, "final_no_refund": 15}
     assert not any(v["exact"] for v in findings["exports"].values())
     assert before == {p: p.read_bytes() for p in data.iterdir()}
-    path.write_bytes(b"corrupted")
+    (data / f"{audit.DATA}-validation.jsonl").write_bytes(b"corrupted")
     with pytest.raises(ValueError):
         audit.inspect(tmp_path)
 

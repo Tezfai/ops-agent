@@ -399,15 +399,15 @@ dialog {
 }
 .cards {
   display: grid;
-  grid-template-columns: repeat(3, 1fr);
+  grid-template-columns: repeat(4, minmax(0, 1fr));
   gap: 16px;
   margin-bottom: 26px;
 }
 .cards button {
   background: linear-gradient(115deg, #ffffff14, #eeeaff06), #1c1a3170;
   text-align: left;
-  gap: 15px;
-  padding: 21px;
+  gap: 12px;
+  padding: 18px;
   color: #d0cee3;
   font-size: 13px;
 }
@@ -481,6 +481,13 @@ dialog {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+.row > span:nth-child(3) {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  white-space: normal;
+  line-height: 1.5;
 }
 .badge {
   border-radius: 30px;
@@ -674,6 +681,11 @@ dd {
 .mobileModel {
   display: none;
 }
+@media (max-width: 1260px) {
+  .cards button { padding: 14px; font-size: 12px; }
+  .cards button > svg { display: none; }
+  .cards .tile { width: 34px; height: 34px; }
+}
 @media (max-width: 1050px) {
   .mobileModel {
     display: block;
@@ -767,33 +779,36 @@ dd {
   .feature .primary { margin-top: 16px; }
   .eyebrow { font-size: 10px; margin-bottom: 10px; }
   .cards {
-    gap: 6px;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 8px;
   }
   .cards button {
-    padding: 10px;
-    display: grid;
+    padding: 11px;
     font-size: 12px;
     gap: 8px;
-    grid-template-rows: auto 1fr;
-    border-radius: 15px;
+    border-radius: 13px;
   }
   .cards button span + span {
     display: flex;
-    align-self: stretch;
-    flex-direction: column;
+    align-items: center;
+    gap: 6px;
+    flex: 1;
     justify-content: space-between;
     line-height: 1.4;
   }
-  .tile {
-    width: 30px;
-    height: 30px;
+  .cards .tile {
+    width: 24px;
+    height: 24px;
+    flex: none;
+    border-radius: 7px;
   }
-  .cards button > svg,
+  .cards .tile svg { width: 15px; height: 15px; }
   .labels {
     display: none;
   }
   .cards strong {
-    font-size: 21px;
+    font-size: 19px;
+    margin-top: 0;
   }
   .bar,
   .row,
@@ -809,11 +824,10 @@ dd {
     width: 100%;
   }
   .row {
-    grid-template-columns: minmax(0, 1fr) auto;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
   }
-  .row > span:nth-child(3) {
-    grid-column: 1/-1;
-  }
+  .row > span:nth-child(3) { grid-column: 1/-1; }
+  .row > span:nth-child(2), .row .badge { justify-self: end; max-width: 100%; }
   .row small:last-child {
     display: none;
   }
@@ -830,9 +844,7 @@ dd {
   .evidence {
     order: 2;
   }
-  .timeline {
-    order: 3;
-  }
+  .timeline { order: 5; }
   .decision {
     order: 4;
   }

@@ -22,6 +22,8 @@ dist/
 *.tmp
 *.temp
 *.bak
+*.dump
+*.backup
 *.swp
 *~
 .DS_Store
@@ -33,6 +35,8 @@ $RECYCLE.BIN/
 *.p12
 *.pfx
 /CODEX-JOURNAL.md
+/OPS-AGENT-OWNER-GUIDE.md
+/OPS-AGENT-RESUME.md
 /web/node_modules/
 /web/test-results/
 /web/playwright-report/

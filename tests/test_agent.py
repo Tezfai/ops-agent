@@ -80,7 +80,7 @@ def test_invalid_or_unavailable_tools_cannot_call_backend(name, arguments):
 def test_yes_cannot_invoke_approval_tool():
     with client(lambda request: pytest.fail("Must not call backend")) as backend:
         result = run_agent(ScriptedModel([call("approve_refund")]), backend, "yes")
-    assert "approval is not available" in result.error
+    assert result.error and "approval is not available" in result.error
     assert not result.proposals
 
 

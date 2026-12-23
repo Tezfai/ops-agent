@@ -32,6 +32,22 @@ def test_defaults_need_no_credentials():
     assert config.allow_hosted_calls is False
     assert config.require_selected_provider().available
     assert config.runtime_problems() == []
+    assert config.trusted_proxy_ips == ()
+
+
+@pytest.mark.parametrize("peer", ["*", "0.0.0.0", "::", "10.0.0.0/8", "localhost", "192.0.2.1,",
+                                  "fe80::1%eth0", CANARY])
+def test_proxy_requires_exact_addresses(peer):
+    with pytest.raises(SettingsError, match="TRUSTED_PROXY_IPS") as exc:
+        settings(TRUSTED_PROXY_IPS=peer)
+    assert CANARY not in str(exc.value)
+
+
+def test_trusted_peers_are_normalized_and_shared_only():
+    config = settings(TRUSTED_PROXY_IPS="192.0.2.8, 2001:db8:0::1")
+    assert config.trusted_proxy_ips == ("192.0.2.8", "2001:db8::1")
+    with pytest.raises(SettingsError, match="TRUSTED_PROXY_IPS"):
+        config.require_runtime_ready()
 
 
 def test_process_environment_overrides_dotenv(tmp_path):
@@ -40,6 +56,13 @@ def test_process_environment_overrides_dotenv(tmp_path):
     config = load_settings(environ={"OPENAI_MODEL": "from-process"}, dotenv_path=dotenv)
     assert config.openai_model == "from-process"
     assert config.small_model == "file-model"
+
+
+def test_verification_does_not_read_project_dotenv(tmp_path, monkeypatch):
+    dotenv = tmp_path / ".env"
+    dotenv.write_text("OPENAI_MODEL=from-file\n", encoding="utf-8")
+    monkeypatch.setattr("ops_agent.settings.dotenv_values", lambda path: pytest.fail("read dotenv"))
+    assert load_settings(environ={"PYTHON_DOTENV_DISABLED": "1"}, dotenv_path=dotenv).openai_model != "from-file"
 
 
 def test_secrets_are_hidden_in_repr_and_errors():
@@ -139,11 +162,38 @@ def test_oidc_outside_shared_mode_is_rejected():
     ("postgresql+psycopg://u:p@127.0.0.1:5432/db", "loopback"),
     ("postgresql://u:p@localhost/db", "loopback"),
     ("postgresql://u:p@[::1]/db", "loopback"),
+    ("postgresql://127.0.0.1/db?sslmode=prefer", "loopback"),
+    ("postgresql://127.0.0.1:5432,other.invalid/db", "remote"),
     ("postgresql://u:p@ep-example.neon.tech/db?sslmode=require", "remote"),
     ("mysql://u:p@127.0.0.1/db", "invalid"),
 ])
 def test_database_target_classification(url, target):
     assert database_target(Secret(url)) == target
+
+
+@pytest.mark.parametrize("query", [
+    "host=other.invalid", "hostaddr=192.0.2.1", "service=fixture", "h%6Fst=other.invalid",
+])
+def test_doctor_skips_alternate_database_targets_by_default(query):
+    for base in ("postgresql:///db", "postgresql+psycopg://127.0.0.1/db"):
+        config = settings(DATABASE_URL=base + "?" + query)
+        output, report = report_text(config)
+        assert "DATABASE_URL target: remote" in output and "database connection" in report.unverified
+        assert "other.invalid" not in output and "192.0.2.1" not in output
+
+
+@pytest.mark.parametrize(("name", "value", "url"), [
+    ("PGHOSTADDR", "192.0.2.1", "postgresql://127.0.0.1/db"),
+    ("PGSERVICE", "fixture", "postgresql://127.0.0.1/db"),
+    ("PGHOST", "other.invalid", "postgresql:///db"),
+])
+def test_doctor_requires_opt_in_for_inherited_database_routes(monkeypatch, name, value, url):
+    monkeypatch.setenv(name, value)
+    config = settings(DATABASE_URL=url)
+    output, _ = report_text(config)
+    assert "DATABASE_URL target: remote" in output and "not checked (remote" in output
+    output, _ = report_text(config, connect_remote=True, database_probe=lambda _: DatabaseProbe(False, error="Fixture"))
+    assert "connected: no (Fixture)" in output
 
 
 def test_doctor_reports_presence_without_secrets_or_remote_connection():
@@ -204,14 +254,36 @@ def test_doctor_local_model_rejects_redirects():
     assert "refused: server attempted a redirect" in text
 
 
+@pytest.mark.parametrize("body", [{"data": None}, {"data": [{"id": [CANARY]}]}, {"data": {}}])
+def test_doctor_rejects_malformed_model_list_without_printing_it(body):
+    config = settings(MODEL_PROVIDER="local", SMALL_MODEL_REVISION="v1")
+    with httpx.Client(transport=httpx.MockTransport(lambda _: httpx.Response(200, json=body))) as client:
+        output, report = report_text(config, http_client=client)
+    assert "unexpected body" in output and CANARY not in output
+    assert "local model revision" in report.unverified
+
+
+def test_doctor_treats_malformed_optional_tags_as_unverified():
+    def handler(request):
+        if request.url.path == "/v1/models":
+            return httpx.Response(200, json={"data": [{"id": "qwen3:4b"}]})
+        return httpx.Response(200, json={"models": None})
+
+    config = settings(MODEL_PROVIDER="local", SMALL_MODEL_REVISION="v1")
+    with httpx.Client(transport=httpx.MockTransport(handler)) as client:
+        output, report = report_text(config, http_client=client)
+    assert "model listed" in output and "ollama digest prefix" not in output
+    assert "local model revision" in report.unverified
+
+
 def test_reserved_benchmark_imports_are_blocked():
     blockers = [finder for finder in sys.meta_path if type(finder).__name__ == "ReservedImportBlocker"]
     assert blockers, "tests/conftest.py must install the reserved-import blocker"
     with pytest.raises(ImportError, match="reserved"):
-        blockers[0].find_spec("benchmarks.any_module")
+        blockers[0].find_spec("benchmarks.any_module", None)
     with pytest.raises(ImportError, match="reserved"):
-        blockers[0].find_spec("benchmarks")
-    assert blockers[0].find_spec("benchmarks_unrelated") is None
+        blockers[0].find_spec("benchmarks", None)
+    assert blockers[0].find_spec("benchmarks_unrelated", None) is None
     assert not any(name == "benchmarks" or name.startswith("benchmarks.") for name in sys.modules)
 
 

@@ -15,7 +15,10 @@ from sqlalchemy.orm import Session
 
 from ops_agent.models import Invoice, Payment, Refund, RefundProposal
 
-POLICY_VERSION = "duplicate-capture-v2"
+POLICY_VERSION = "duplicate-capture-v3"
+# The payment snapshot format is unchanged. Recheck live refunds under the
+# invoice lock without invalidating unrelated pending v2 fingerprints.
+EVIDENCE_FORMAT = "duplicate-capture-v2"
 # An invoice with this many successful captures has no unique duplicate target.
 MANUAL_REVIEW_CAPTURE_COUNT = 3
 
@@ -25,6 +28,7 @@ MULTIPLE_CAPTURES = "manual_review_multiple_captures"
 INVOICE_MISMATCH = "payment_does_not_match_invoice"
 NO_EARLIER_CAPTURE = "no_matching_earlier_capture"
 ALREADY_REFUNDED = "payment_already_refunded"
+ORIGINAL_REFUNDED = "original_already_refunded"
 
 MESSAGES = {
     ELIGIBLE: "Payment is an eligible duplicate capture.",
@@ -35,6 +39,7 @@ MESSAGES = {
     NO_EARLIER_CAPTURE: ("No earlier successful capture on the same invoice with the same amount, currency "
                          "and payment method."),
     ALREADY_REFUNDED: "Payment has already been refunded.",
+    ORIGINAL_REFUNDED: "The other capture on this invoice has already been refunded.",
 }
 
 
@@ -55,10 +60,10 @@ def evaluate(session: Session, payment: Payment, invoice: Invoice) -> Decision:
     """Decide eligibility from current database state. Callers lock the invoice first."""
     if payment.status != "captured":
         return Decision(NOT_CAPTURED)
-    captures = session.scalar(
+    captures = session.execute(
         select(func.count()).select_from(Payment)
         .where(Payment.invoice_id == invoice.id, Payment.status == "captured")
-    )
+    ).scalar_one()
     if captures >= MANUAL_REVIEW_CAPTURE_COUNT:
         return Decision(MULTIPLE_CAPTURES)
     if (payment.amount_cents, payment.currency) != (invoice.amount_cents, invoice.currency):
@@ -75,15 +80,19 @@ def evaluate(session: Session, payment: Payment, invoice: Invoice) -> Decision:
     )
     if original is None:
         return Decision(NO_EARLIER_CAPTURE)
-    if session.scalar(select(Refund.id).where(Refund.payment_id == payment.id)) is not None:
+    # A corrected timestamp can reverse the order after an approval.
+    refunded = session.scalars(select(Refund.payment_id).where(Refund.payment_id.in_((payment.id, original)))).all()
+    if payment.id in refunded:
         return Decision(ALREADY_REFUNDED)
+    if original in refunded:
+        return Decision(ORIGINAL_REFUNDED)
     return Decision(ELIGIBLE)
 
 
 def evidence_fingerprint(session: Session, invoice: Invoice) -> str:
     """Hash of the invoice and every payment on it; any change makes a pending proposal stale."""
     payments = session.scalars(select(Payment).where(Payment.invoice_id == invoice.id).order_by(Payment.id)).all()
-    parts = [POLICY_VERSION, str(invoice.id), str(invoice.customer_id), str(invoice.amount_cents), invoice.currency]
+    parts = [EVIDENCE_FORMAT, str(invoice.id), str(invoice.customer_id), str(invoice.amount_cents), invoice.currency]
     for payment in payments:
         parts.extend((str(payment.id), str(payment.amount_cents), payment.currency, payment.payment_method,
                       payment.status, payment.captured_at.astimezone(timezone.utc).isoformat()))

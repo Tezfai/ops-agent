@@ -81,6 +81,13 @@ test(scenario, async ({ page, browser }) => {
     await button(page, "New case").press("Enter");
     await page.keyboard.press("Escape");
     await expect(button(page, "New case")).toBeFocused();
+    await button(page, "Use sample request").click();
+    const draft = page.getByLabel("Customer request");
+    await expect(draft).toHaveValue(/CAD 29/);
+    await draft.fill("   ");
+    await expect(button(page, "Create case")).toBeDisabled();
+    await button(page, "Cancel").click();
+    await expect(button(page, "Use sample request")).toBeFocused();
     await page.getByLabel("Search cases").fill("test");
     await expect(page).toHaveURL(/q=test/);
     await page.getByLabel("Search cases").clear();
@@ -194,6 +201,11 @@ test(scenario, async ({ page, browser }) => {
     await expect(page).toHaveURL(filtered);
     await expect(page.getByLabel("Search cases")).toHaveValue("charges");
     await expect(page.getByLabel("Case state")).toHaveValue("resolved");
+    await page.getByLabel("Search cases").fill("no such case");
+    await expect(page.getByText("No matching cases")).toBeVisible();
+    await button(page, "Clear filters").click();
+    await expect(page.getByLabel("Case state")).toHaveValue("");
+    await expect(page.locator("a.row")).toHaveCount(1);
     await page.route("**/api/v1/me", (route) =>
       route.fulfill({ status: 401, json: {} }),
     );
@@ -520,6 +532,9 @@ test(scenario, async ({ page, browser }) => {
       await expect(
         view.getByRole("heading", { name: "Proposal history" }),
       ).toBeVisible();
+      if (view === rival) {
+        await expect(rival.getByRole("navigation").getByRole("link")).toHaveText(["History", "Evaluations"]);
+      }
       const row = view.locator(`a.list[href$="/${proposal}"]`);
       await expect(row).toContainText("CAD 29.00");
       await expect(row).not.toContainText("USD 49.00");
@@ -667,6 +682,14 @@ test(scenario, async ({ page, browser }) => {
     await expect(shared.getByText(/Approval unavailable/)).toBeVisible();
     await expect(button(shared, "Approve")).toHaveCount(0);
     await expect(shared.locator('a[href="#cases/' + id + '"]')).toBeVisible();
+    // The target plus a capture from another invoice cannot supply a comparison.
+    await shared.route(api + "/cases/" + id, (route) => route.fulfill({
+      json: { evidence: [pay, { ...pay, id: "other", invoice_id: "unrelated" }] },
+    }), { times: 1 });
+    await shared.reload();
+    await expect(shared.getByText(/Approval unavailable/)).toBeVisible();
+    await expect(button(shared, "Approve")).toHaveCount(0);
+    await expect(button(shared, "Reject")).toBeEnabled();
     await shared.reload();
     await expect(shared.getByText(/2 matching captures/)).toBeVisible();
     await expect(shared.getByText(/Different currencies/)).toBeVisible();
@@ -1284,5 +1307,10 @@ if (scenario === "separate") {
     await expect(panel).toContainText("Missing evidence");
     await expect(panel.getByText("Not reported", { exact: true })).toBeVisible();
     await expect(panel).not.toContainText("Provider failure");
+    run.decision_reason = "possible_duplicate";
+    await page.reload();
+    await expect(panel).toContainText("Review the captures and investigate again");
+    await expect(button(page, "Approve")).toHaveCount(0);
+    await fits(page);
   });
 }

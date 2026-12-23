@@ -22,7 +22,7 @@ from sqlalchemy import event, func, inspect, select, text
 from sqlalchemy.exc import DBAPIError, IntegrityError, SQLAlchemyError
 from sqlalchemy.orm import Session, sessionmaker
 
-from ops_agent import investigations, providers, worker
+from ops_agent import investigations, providers, telemetry, worker, worker_health
 from ops_agent.agent import ModelTurn, ToolCall
 from ops_agent.gateway import ScriptedModel
 from ops_agent.actors import SESSION_COOKIE
@@ -35,8 +35,9 @@ from ops_agent.models import (
 )
 from ops_agent.seed import seed
 from ops_agent.settings import Secret, SettingsError
+from scripts.operations import snapshot, summarize
 
-HEAD = "0007_run_providers"
+HEAD = "0008_runtime_health"
 ANALYST = {"X-Demo-Persona": "analyst"}
 LOCAL_REVIEW = {"X-Demo-Persona": "reviewer"}
 ROOT = Path(__file__).resolve().parent.parent
@@ -77,7 +78,8 @@ def clear_data(database):
     engine, _ = database
     with Session(engine) as session, session.begin():
         # audit_events is append-only (row DELETE is blocked); TRUNCATE is the test reset.
-        session.execute(text("TRUNCATE audit_events, idempotency_keys, tool_events, provider_calls, runs, cases"))
+        session.execute(text("TRUNCATE audit_events, idempotency_keys, tool_events, provider_calls, runs, cases,"
+                             " worker_heartbeats"))
         for model in (Refund, RefundProposal, Payment, Invoice, Customer, LoginSession, Membership):
             session.query(model).delete()
         session.query(Workspace).filter(Workspace.id != "local-demo").delete()
@@ -339,7 +341,7 @@ def test_approval_rechecks_payment_data(database, client):
     engine, _ = database
     proposal = create_proposal(client, demo_id("duplicate-payment")).json()
     with Session(engine) as session, session.begin():
-        payment = session.get(Payment, demo_id("duplicate-payment"))
+        payment = session.get_one(Payment, demo_id("duplicate-payment"))
         payment.payment_method = "different-card"
     assert approve(client, proposal['id']).status_code == 409
     assert refund_count(engine) == 0
@@ -355,7 +357,7 @@ def test_approval_rechecks_payment_data(database, client):
 def test_different_payment_data_is_ineligible(database, client, field, value):
     engine, _ = database
     with Session(engine) as session, session.begin():
-        payment = session.get(Payment, demo_id("duplicate-payment"))
+        payment = session.get_one(Payment, demo_id("duplicate-payment"))
         setattr(payment, field, value)
     assert create_proposal(client, demo_id("duplicate-payment")).status_code == 409
     assert refund_count(engine) == 0
@@ -447,7 +449,7 @@ def test_approval_refused_when_evidence_changes_but_stays_eligible(database, cli
     engine, _ = database
     proposal = create_proposal(client, demo_id("duplicate-payment")).json()
     with Session(engine) as session, session.begin():
-        session.get(Payment, demo_id("original-payment")).captured_at = datetime(2026, 1, 1, 6, tzinfo=timezone.utc)
+        session.get_one(Payment, demo_id("original-payment")).captured_at = datetime(2026, 1, 1, 6, tzinfo=timezone.utc)
     response = approve(client, proposal['id'])
     assert response.status_code == 409
     assert response.json()["reason"] == "proposal_stale"
@@ -558,7 +560,7 @@ def test_migration_0002_reports_conflicts_without_changing_records(database, cli
             migrate(engine, config, "head")
     # A pre-0002 proposal has no fingerprint: fail closed, require invalidation and a fresh proposal.
     with Session(engine) as session:
-        assert session.get(RefundProposal, legacy_ids[0]).evidence_fingerprint is None
+        assert session.get_one(RefundProposal, legacy_ids[0]).evidence_fingerprint is None
     response = approve(client, legacy_ids[0])
     assert response.status_code == 409
     assert response.json()["reason"] == "proposal_requires_fresh_review"
@@ -581,7 +583,7 @@ REVIEWER = "local-demo:reviewer"
 
 def proposal_state(engine, proposal_id):
     with Session(engine) as session:
-        proposal = session.get(RefundProposal, uuid.UUID(str(proposal_id)))
+        proposal = session.get_one(RefundProposal, uuid.UUID(str(proposal_id)))
         return proposal.status, proposal.version, proposal.decision_reason, proposal.decided_by
 
 
@@ -621,7 +623,7 @@ def test_stale_proposal_recovery_through_invalidation(database, client):
     still_valid = invalidate(client, stale["id"])
     assert still_valid.status_code == 409 and still_valid.json()["reason"] == "proposal_still_valid"
     with Session(engine) as session, session.begin():
-        session.get(Payment, demo_id("original-payment")).captured_at = datetime(2026, 1, 1, 6, tzinfo=timezone.utc)
+        session.get_one(Payment, demo_id("original-payment")).captured_at = datetime(2026, 1, 1, 6, tzinfo=timezone.utc)
     assert approve(client, stale["id"]).json()["reason"] == "proposal_stale"
     after = client.get(path).json()
     assert (after["status"], after["version"]) == ("pending", before["version"])
@@ -669,6 +671,12 @@ def test_approved_history_uses_joined_receipts_after_payment_correction(database
         payment = session.get_one(Payment, demo_id("duplicate-payment"))
         payment.amount_cents, payment.currency = 4900, "USD"
     pid = next(iter(receipts))
+    queries = []
+
+    def count_selects(conn, cursor, statement, parameters, context, executemany):
+        if statement.lstrip().upper().startswith("SELECT"):
+            queries.append(statement)
+
     for endpoint, persona in (("/refund-proposals", "reviewer"), ("/api/v1/proposals", "auditor")):
         headers = {"X-Demo-Persona": persona}
         detail = client.get(f"{endpoint}/{pid}", headers=headers).json()
@@ -676,12 +684,7 @@ def test_approved_history_uses_joined_receipts_after_payment_correction(database
         assert detail["refund"] == receipts[pid]
         if persona == "auditor":
             assert not {"review_actions", "stale_reason", "current_evidence_version"}.intersection(detail)
-        queries = []
-
-        def count_selects(conn, cursor, statement, parameters, context, executemany):
-            if statement.lstrip().upper().startswith("SELECT"):
-                queries.append(statement)
-
+        queries.clear()
         event.listen(engine, "before_cursor_execute", count_selects)
         try:
             page = client.get(endpoint, headers=headers, params={"status": "approved"}).json()
@@ -1079,6 +1082,89 @@ def test_oidc_outage_is_redacted(shared, monkeypatch, caplog):
         assert browser.get("/payments", headers=ANALYST).status_code == 401
 
 
+def test_shared_only_accepts_https_from_configured_peer(shared, monkeypatch):
+    trusted = TestClient(app, base_url="http://console.example", client=("192.0.2.8", 8123), follow_redirects=False)
+    untrusted = TestClient(app, base_url="http://console.example", client=("192.0.2.9", 8123), follow_redirects=False)
+    path = "/auth/login?workspace=local-demo"
+    good = {"X-Forwarded-Proto": "https"}
+    assert trusted.get(path, headers=good).status_code == 403
+    monkeypatch.setattr(app.state, "settings", replace(app.state.settings, trusted_proxy_ips=("192.0.2.8",)))
+    start = trusted.get(path, headers=good)
+    assert start.status_code == 303 and "Secure" in start.headers["set-cookie"]
+    assert untrusted.get(path, headers={**good, "X-Forwarded-For": "192.0.2.8"}).status_code == 403
+    assert trusted.get(path, headers={**good, "Host": "other.example",
+                                      "X-Forwarded-Host": "console.example"}).status_code == 403
+    for forwarded in ([], [("X-Forwarded-Proto", "http")], [("X-Forwarded-Proto", "http,https")],
+                      [("X-Forwarded-Proto", "http"), ("X-Forwarded-Proto", "https")]):
+        result = trusted.get(path, headers=forwarded)
+        assert result.status_code == 403 and result.json()["reason"] == "origin_denied"
+        assert "set-cookie" not in result.headers
+    assert trusted.get(path, headers={**good, "Origin": "https://other.example"}).status_code == 403
+    assert trusted.get("/api/v1/me", headers={**good, **ANALYST}).status_code == 401
+    assert untrusted.get("/health/live").status_code == 200
+
+
+def test_shared_readiness_refuses_schema_owner(shared):
+    user = shared("a")
+    response = user.get("/health/ready")
+    assert response.status_code == 503 and response.json()["reason"] == "database_permissions"
+    assert user.get("/health/live").status_code == 200
+
+
+def test_worker_health_tracks_real_progress_and_stalls(database, client):
+    engine, _ = database
+    settings = app.state.settings
+
+    def observed(reason=None):
+        r = client.get("/health/worker")
+        assert r.status_code == (503 if reason else 200)
+        assert r.json().get("reason") == reason
+        assert client.get("/health/live").status_code == 200
+
+    observed("worker_missing")
+    assert not worker.work_once(engine, settings, report_poll=True)
+    observed()
+    with Session(engine) as session, session.begin():
+        assert worker_health.check(session, replace(settings, app_env="shared")) == "worker_missing"
+        session.execute(text("UPDATE worker_heartbeats SET seen_at = now() - interval '2 minutes'"))
+    observed("worker_stale")
+    assert not worker.work_once(engine, settings, report_poll=True)
+    start_case(client, ANALYST)
+    with engine.begin() as conn:
+        conn.execute(text("UPDATE runs SET created_at=now()-interval '31 seconds'"))
+    observed("worker_backlog")
+    assert worker.claim(engine)
+    with engine.begin() as conn:
+        conn.execute(text("UPDATE runs SET lease_until=now()-interval '12 seconds'"))
+    observed("worker_lease_expired")
+    assert worker.work_once(engine, settings, report_poll=True)
+    observed()
+    assert pending_count(engine) == 1 and refund_count(engine) == 0
+
+
+def test_runtime_health_migration_preserves_decisions_and_discards_old_polls(database, client):
+    engine, config = database
+    proposal = create_proposal(client, demo_id("duplicate-payment")).json()
+    receipt = approve(client, proposal["id"], key="migration-check").json()
+    assert not worker.work_once(engine, app.state.settings, report_poll=True)
+    assert client.get("/health/worker").status_code == 200
+    migrate(engine, config, "0007_run_providers")
+    try:
+        with engine.connect() as conn:
+            assert "worker_heartbeats" not in inspect(conn).get_table_names()
+            assert "lock_guard" not in {c["name"] for c in inspect(conn).get_columns("memberships")}
+    finally:
+        migrate(engine, config, "head")
+    assert client.get("/health/worker").json()["reason"] == "worker_missing"
+    assert client.get("/api/v1/refunds").json() == [receipt]
+    replay = approve(client, proposal["id"], key="migration-check")
+    assert replay.status_code == 200 and replay.headers["Idempotent-Replayed"] == "true"
+    assert replay.json() == receipt
+    with pytest.raises(DBAPIError) as denied, engine.begin() as conn:
+        conn.execute(text("UPDATE payments SET lock_guard=NULL"))
+    assert getattr(denied.value.orig, "sqlstate", None) == "42501"
+
+
 def test_shared_rotation_csrf_logout_and_expiry(database, shared):
     engine, _ = database
     user = shared("a")
@@ -1224,6 +1310,72 @@ def start_case(browser, headers=None):
     return path, queued.json()["status_url"]
 
 
+def test_operations_link_requests_to_committed_work_without_disclosing_inputs(database, client, caplog, monkeypatch):
+    engine, _ = database
+    caplog.set_level("INFO", logger=telemetry.logger.name)
+    monkeypatch.setattr(telemetry, "_seen", set())
+    response = client.get("/api/v1/runs/private-canary?code=private-canary",
+                          headers={"X-Request-ID": "private-canary"})
+    assert response.status_code == 422
+    _, url = start_case(client, ANALYST)
+    with engine.connect() as conn:
+        queued = snapshot(conn)
+    assert queued["queued"] == 1 and queued["oldest_queued_s"] >= 0
+    assert queued["case_latency_ms"] == {"samples": 0, "p50": None, "p95": None}
+    assert worker.work_once(engine, app.state.settings)
+    run = client.get(url).json()
+    assert approve(client, run["proposal_id"], key="private-canary-approval").status_code == 200
+    assert approve(client, run["proposal_id"]).status_code == 409
+    lines = [record.getMessage() for record in caplog.records if record.name == telemetry.logger.name]
+    for value in ("private-canary", str(DEMO_CUSTOMER_ID), REPORT["request"], run["proposal_id"], "local-demo:"):
+        assert value not in "".join(lines)
+    events = list(map(json.loads, lines))
+    assert events[0]["request_id"] == response.headers["X-Request-ID"]
+    assert events[0]["reason"] == "invalid_request"
+    correlated = [e for e in events if e.get("run_id") == run["id"]]
+    assert [e["event"] for e in correlated] == ["http", "model", "tool", "model", "tool", "run", "http"]
+    assert [(e["operation"], e["step"], e["result"]) for e in correlated if e["event"] == "tool"] == [
+        ("list_payments", 1, "ok"), ("propose_refund", 2, "created")]
+    assert summarize(lines)["approval_conflicts"] == 1
+    with engine.connect() as conn:
+        result = snapshot(conn)
+        assert result["queued"] == result["running"] == result["ledger_inconsistencies"] == 0
+        assert result["oldest_queued_s"] is None
+        latency = result["case_latency_ms"]
+        assert latency["samples"] == 1 and latency["p50"] == latency["p95"] > 0
+        # A later payment correction must not rewrite or invalidate the historical receipt.
+        conn.execute(text("UPDATE payments SET amount_cents=4900, currency='USD'"))
+        assert snapshot(conn)["ledger_inconsistencies"] == 0
+        # Simulate two kinds of damage in this test transaction, then roll it back.
+        conn.execute(text("UPDATE refunds SET amount_cents=5000"))
+        assert snapshot(conn)["ledger_inconsistencies"] == 1
+        conn.execute(text("DELETE FROM refunds"))
+        assert snapshot(conn)["ledger_inconsistencies"] == 1
+    assert refund_count(engine) == 1
+
+
+@pytest.mark.parametrize(("decide", "expected"), [(reject, 2), (invalidate, 0)])
+def test_operations_resolution_matches_queue_for_blocked_cases(database, client, decide, expected):
+    engine, _ = database
+    _, original = start_case(client, ANALYST)
+    assert worker.work_once(engine, app.state.settings)
+    proposal = client.get(original).json()["proposal_id"]
+    with Session(engine) as session, session.begin():
+        session.get_one(Payment, demo_id("original-payment")).captured_at -= timedelta(hours=1)
+    _, blocked = start_case(client, ANALYST)
+    assert worker.work_once(engine, app.state.settings)
+    assert client.get(blocked).json()["blocking_proposal_id"] == proposal
+
+    with engine.connect() as conn:
+        assert snapshot(conn)["case_latency_ms"]["samples"] == 0
+    assert decide(client, proposal).status_code == 200
+    resolved = client.get(CASES, params={"state": "resolved"}).json()["items"]
+    assert len(resolved) == expected
+    with engine.connect() as conn:
+        assert snapshot(conn)["case_latency_ms"]["samples"] == len(resolved)
+    assert refund_count(engine) == 0
+
+
 def test_run_positive_and_human_review(database, client):
     engine, config = database
     path, url = start_case(client, ANALYST)
@@ -1278,6 +1430,31 @@ def test_run_negative_and_retry(database, client):
     retry = client.post(path + "/runs", json={}, headers=ANALYST).json()
     assert client.get(retry["status_url"]).json()["attempt"] == 2
     assert client.get(url).json() == result
+
+
+def test_corrected_capture_order_cannot_refund_both_payments(database, client):
+    engine, _ = database
+    original, later = demo_id("original-payment"), demo_id("duplicate-payment")
+    proposal = create_proposal(client, later).json()
+    receipt = approve(client, proposal["id"], key="capture-order-replay")
+    assert receipt.status_code == 200 and receipt.json()["payment_id"] == str(later)
+    with Session(engine) as session, session.begin():
+        first = session.get_one(Payment, original)
+        session.get_one(Payment, later).captured_at = first.captured_at - timedelta(minutes=1)
+
+    replay = approve(client, proposal["id"], key="capture-order-replay")
+    assert replay.status_code == 200 and replay.headers["Idempotent-Replayed"] == "true"
+    assert replay.json() == receipt.json()
+    refused = create_proposal(client, original)
+    assert refused.status_code == 409 and refused.json()["reason"] == "original_already_refunded"
+    path, url = start_case(client, ANALYST)
+    assert worker.work_once(engine, app.state.settings)
+    run = client.get(url).json()
+    assert run["decision"] == "no_refund" and run["proposal_id"] is None
+    assert [step["tool"] for step in run["events"]] == ["list_payments"]
+    assert client.get(path).json()["state"] == "resolved"
+    assert pending_count(engine) == 0 and key_count(engine) == 1
+    assert client.get("/api/v1/refunds").json() == [receipt.json()]
 
 
 def test_run_workspace_revocation(database, shared):
@@ -1446,6 +1623,10 @@ def test_external_provider_end_to_end(database, client, monkeypatch, name):
 ])
 def test_external_decisions(database, client, monkeypatch, name, reply, decision, reason):
     engine, _ = database
+    if decision == "no_refund":
+        # Leave the two equal captures on separate invoices.
+        with Session(engine) as session, session.begin():
+            session.query(Payment).filter_by(invoice_id=demo_id("duplicate-invoice")).delete()
     config = configure_provider(monkeypatch, name)
     _, url = provider_case(client, name)
     responses = iter([wire_reply(name, "list_payments"), wire_reply(name, content=reply)])
@@ -1453,6 +1634,82 @@ def test_external_decisions(database, client, monkeypatch, name, reply, decision
     result = client.get(url).json()
     assert result["decision"] == decision and (result["error_code"] or result["decision_reason"]) == reason
     assert result["state"] == ("completed" if decision else "failed")
+    assert pending_count(engine) == refund_count(engine) == 0
+
+
+@pytest.mark.parametrize("name,scenario,reason", [
+    ("openai", "eligible", "possible_duplicate"),
+    ("local", "pending", "possible_duplicate"),
+    ("local", "empty", "missing_evidence"),
+    ("openai", "ambiguous", "multiple_captures"),
+    ("local", "two_pairs", "multiple_candidates"),
+    ("openai", "refunded", None),
+    ("local", "changed", "evidence_changed"),
+])
+def test_external_negative_requires_consistent_evidence(database, client, monkeypatch, name, scenario, reason):
+    engine, _ = database
+    config = configure_provider(monkeypatch, name)
+    if scenario in ("pending", "refunded"):
+        proposal = create_proposal(client, demo_id("duplicate-payment")).json()
+        if scenario == "refunded":
+            assert approve(client, proposal["id"]).status_code == 200
+    elif scenario == "empty":
+        with Session(engine) as session, session.begin():
+            session.query(Payment).delete()
+    elif scenario == "ambiguous":
+        add_capture(engine, "third", 5)
+    elif scenario == "two_pairs":
+        add_capture(engine, "another", 5, invoice="legitimate-invoice-a")
+    path, url = provider_case(client, name)
+    requests = []
+
+    def respond(request):
+        requests.append(request)
+        if len(requests) == 1:
+            return wire_reply(name, "list_payments")
+        if scenario == "changed":
+            add_capture(engine, "third", 5)
+        return wire_reply(name, content='{"decision":"no_refund","reason":null}')
+
+    assert worker.work_once(engine, config, transport=httpx.MockTransport(respond))
+    run = client.get(url).json()
+    assert len(requests) == len(run["provider_calls"]) == 2
+    decision = "clarify" if reason else "no_refund"
+    assert (run["state"], run["decision"], run["decision_reason"]) == ("completed", decision, reason)
+    assert run["proposal_id"] is run["blocking_proposal_id"] is None
+    assert [event["tool"] for event in run["events"]] == ["list_payments"]
+    assert client.get(path).json()["state"] == ("needs_information" if reason else "resolved")
+    final = client.get(path + "/events").json()["items"][-1]
+    assert final["action"] == "run_finished" and final["target_id"] == run["id"]
+    assert final["details"]["decision"] == decision and final["details"]["reason"] == reason
+    assert pending_count(engine) == int(scenario == "pending")
+    assert refund_count(engine) == int(scenario == "refunded")
+
+
+@pytest.mark.parametrize("duplicate,expected", [
+    ("envelope", "malformed_response"),
+    ("decision", "malformed_response"),
+    ("arguments", "malformed_arguments"),
+])
+def test_provider_rejects_duplicate_json_keys_before_effect(database, client, monkeypatch, duplicate, expected):
+    engine, _ = database
+    config = configure_provider(monkeypatch, "openai")
+    _, url = provider_case(client, "openai")
+    args = '{"payment_id":"ignored","payment_id":"' + str(demo_id("duplicate-payment")) + '"}'
+    if duplicate == "decision":
+        response = wire_reply("openai", content='{"decision":"no_refund","decision":"clarify","reason":"missing_evidence"}')
+    elif duplicate == "arguments":
+        response = wire_reply("openai", "propose_refund", args, identifier="second")
+    else:
+        good = wire_reply("openai", "propose_refund", json.dumps({"payment_id": str(demo_id("duplicate-payment"))}),
+                          identifier="second")
+        response = httpx.Response(200, content=b'{"status":"incomplete",' + good.content[1:])
+    responses = iter([wire_reply("openai", "list_payments"), response])
+    assert worker.work_once(engine, config, transport=httpx.MockTransport(lambda _: next(responses)))
+    run = client.get(url).json()
+    assert run["state"] == "failed" and run["error_code"] == expected
+    assert run["decision"] is run["proposal_id"] is None
+    assert len(run["provider_calls"]) == 2
     assert pending_count(engine) == refund_count(engine) == 0
 
 
@@ -1604,6 +1861,34 @@ def test_hosted_gateway_rejects_unconfirmed_proposals(database, client, monkeypa
     assert pending_count(engine) == refund_count(engine) == 0
 
 
+@pytest.mark.parametrize("other_mismatch", [False, True])
+def test_external_provider_cannot_select_between_duplicate_pairs(database, client, monkeypatch, other_mismatch):
+    engine, _ = database
+    config = configure_provider(monkeypatch, "local")
+    add_capture(engine, "another", 5, invoice="legitimate-invoice-a")
+    if other_mismatch:
+        with Session(engine) as session, session.begin():
+            session.get_one(Payment, demo_id("legitimate-payment-b")).currency = "USD"
+    path, url = provider_case(client, "local")
+    target = str(demo_id("duplicate-payment"))
+    responses = iter([
+        wire_reply("local", "list_payments"),
+        wire_reply("local", "propose_refund", json.dumps({"payment_id": target}), identifier="second"),
+    ])
+    assert worker.work_once(engine, config, transport=httpx.MockTransport(lambda _: next(responses)))
+    run = client.get(url).json()
+    assert (run["decision"], run["decision_reason"]) == ("clarify", "multiple_candidates")
+    assert run["proposal_id"] is None and len(run["provider_calls"]) == 2
+    attempt = run["events"][-1]
+    assert (attempt["tool"], attempt["outcome"], attempt["target"], attempt["reason"]) == (
+        "propose_refund", "blocked", target, "multiple_candidates")
+    assert client.get(path).json()["state"] == "needs_information"
+    audit = client.get(path + "/events").json()["items"]
+    assert [event["action"] for event in audit][-2:] == ["propose_refund", "run_finished"]
+    assert audit[-2]["outcome"] == "blocked" and audit[-2]["details"]["reason"] == "multiple_candidates"
+    assert pending_count(engine) == refund_count(engine) == 0
+
+
 def test_shared_revocation_during_inference_discards_response(database, shared, monkeypatch):
     engine, _ = database
     analyst, reviewer = shared("a"), shared("r")
@@ -1701,6 +1986,12 @@ def test_run_bad_output(database, client, turn, code):
     assert data["state"] == ("timed_out" if turn is None else "failed")
     assert data["error_code"] == code and data["decision"] is None
     assert data["observed_model"] == "scripted-v1"  # First turn was committed before the failure.
+    with engine.connect() as conn:
+        metrics = snapshot(conn)
+    assert metrics["model_timeouts"] == metrics["timed_out_runs"] == int(code == "provider_timeout")
+    assert metrics["policy_blocks"] == int(code == "policy_refused")
+    assert metrics["tool_failures"] == sum(e["outcome"] == "failed" for e in data["events"])
+    assert metrics["case_latency_ms"]["samples"] == 0
     if code == "policy_refused":
         assert data["events"][-1]["reason"] == "no_matching_earlier_capture"
     assert pending_count(engine) == refund_count(engine) == 0
@@ -1725,6 +2016,7 @@ def test_run_lost_lease_during_inference(database, client):
         worker.execute(engine, old, model, app.state.settings)
     running = client.get(url).json()
     assert running["events"] == [] and running["observed_model"] is None
+    assert model.new is not None and model.new.run_id == old.run_id and model.new.token != old.token
     worker.execute(engine, model.new, ScriptedModel(), app.state.settings)
     assert pending_count(engine) == 1 and refund_count(engine) == 0
 
@@ -2197,3 +2489,75 @@ def test_run_real_lock_wait_releases_worker(database, shared, monkeypatch):
     worker.execute(engine, recovered, ScriptedModel(), app.state.settings)
     assert analyst.get(first).json()["decision"] == "proposed"
     assert pending_count(engine) == 1 and refund_count(engine) == 0
+
+
+def test_review_requires_json_integer_on_both_routes(database, client):
+    engine, _ = database
+    proposal = create_proposal(client, demo_id("duplicate-payment")).json()
+    for prefix in ("/refund-proposals", "/api/v1/proposals"):
+        for action in ("approve", "reject", "invalidate"):
+            path = f"{prefix}/{proposal['id']}/{action}"
+            for version in (True, "1", 1.0):
+                body = {"expected_version": version, **({"reason": "other"} if action == "reject" else {})}
+                result = client.post(path, json=body, headers={"Idempotency-Key": "strict-review"})
+                assert result.status_code == 422, (path, version)
+    assert proposal_state(engine, proposal["id"])[:2] == ("pending", 1)
+    assert refund_count(engine) == key_count(engine) == 0 and not review_rows(engine)
+
+
+def test_legacy_pending_cannot_refund_both_captures_after_reordering(database, client):
+    from ops_agent.policy import evidence_fingerprint
+
+    engine, _ = database
+    first = create_proposal(client, demo_id("duplicate-payment")).json()
+    assert approve(client, first["id"]).status_code == 200
+    # A pending proposal issued by an older backend after a timestamp correction
+    # can have a matching fingerprint despite one prior refund on this pair.
+    other = uuid.uuid4()
+    with Session(engine) as session, session.begin():
+        session.get_one(Payment, demo_id("duplicate-payment")).captured_at -= timedelta(days=2)
+        invoice = session.get_one(Invoice, demo_id("duplicate-invoice"))
+        session.add(RefundProposal(id=other, payment_id=demo_id("original-payment"), status="pending",
+                                   evidence_fingerprint=evidence_fingerprint(session, invoice)))
+    denied = approve(client, other)
+    assert denied.status_code == 409 and denied.json()["reason"] == "original_already_refunded"
+    assert client.get(f"/api/v1/proposals/{other}").json()["review_actions"] == ["reject", "invalidate"]
+    assert invalidate(client, other).status_code == 200
+    assert refund_count(engine) == key_count(engine) == 1
+    assert [e.action for e in review_rows(engine, other)] == ["proposal_invalidated"]
+
+
+def test_cross_invoice_idempotency_race_rolls_back_losing_decision(database, client, monkeypatch):
+    from ops_agent import review
+
+    engine, _ = database
+    add_capture(engine, "another-duplicate", 5, invoice="legitimate-invoice-a")
+    ids = [create_proposal(client, demo_id(name)).json()["id"]
+           for name in ("duplicate-payment", "another-duplicate")]
+    key = f"cross-invoice-{uuid.uuid4()}"
+    barrier = Barrier(2)
+    lookup = review.stored_key
+
+    def wait_for_both_misses(*args):
+        row = lookup(*args)
+        if row is None:
+            barrier.wait(timeout=10)
+        return row
+
+    def submit(pid):
+        with TestClient(app, headers=LOCAL_REVIEW) as reviewer:
+            return approve(reviewer, pid, key=key)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(review, "stored_key", wait_for_both_misses)
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            responses = dict(zip(ids, pool.map(submit, ids)))
+    winner, loser = sorted(ids, key=lambda pid: responses[pid].status_code)
+    assert responses[winner].status_code == 200 and responses[loser].status_code == 409
+    assert responses[loser].json()["reason"] == "idempotency_key_reused"
+    receipt = responses[winner].json()
+    assert receipt["proposal_id"] == winner and client.get("/refunds").json() == [receipt]
+    assert approve(client, winner, key=key).json() == receipt
+    assert proposal_state(engine, loser)[:2] == ("pending", 1)
+    assert [str(e.target_id) for e in review_rows(engine)] == [winner]
+    assert key_count(engine) == 1

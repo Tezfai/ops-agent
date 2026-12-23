@@ -138,10 +138,10 @@ def development(data, source_hash):
                 source_hash=source_hash, completion_cap=settings["max_tokens"], scores=[metrics])
 
 
-def load_report(key):
+def load_report(key: str) -> Report:
     relative, expected = SOURCES[key]
-    meta = (dict(split="validation", model="Qwen3-4B", backend="Transformers · NF4") if key == "matched"
-            else dict(split="development", model="qwen3:4b", backend="Ollama"))
+    meta = (dict(id=key, split="validation", model="Qwen3-4B", backend="Transformers · NF4") if key == "matched"
+            else dict(id=key, split="development", model="qwen3:4b", backend="Ollama"))
     try:
         path = ROOT / relative
         if path.resolve() != path or not path.is_file():
@@ -152,11 +152,11 @@ def load_report(key):
             raise ValueError
         data = json.loads(raw)
         fields = matched(data) if key == "matched" else development(data, expected)
-        return Report(id=key, status="verified", **meta, **fields)
+        return Report.model_validate({**meta, **fields, "status": "verified"})
     except FileNotFoundError:
-        return Report(id=key, status="unavailable", **meta)
+        return Report.model_validate({**meta, "status": "unavailable"})
     except (OSError, ValueError, KeyError, TypeError, RuntimeError):
-        return Report(id=key, status="unverified", **meta)
+        return Report.model_validate({**meta, "status": "unverified"})
 
 
 def catalog() -> Catalog:

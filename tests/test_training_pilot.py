@@ -5,7 +5,6 @@ import uuid
 from types import SimpleNamespace
 
 import pytest
-from transformers import AutoTokenizer
 
 from ops_agent.agent import INSTRUCTIONS, TOOLS, AgentResult
 from training.pilot import CONFIG, encode_turns, grade_result, pad_examples
@@ -13,6 +12,8 @@ from training.pilot import CONFIG, encode_turns, grade_result, pad_examples
 
 @pytest.fixture(scope="module")
 def tokenizer():
+    from transformers import AutoTokenizer
+
     return AutoTokenizer.from_pretrained(CONFIG["checkpoint"], revision=CONFIG["revision"],
                                          use_fast=True, local_files_only=True)
 

@@ -4,12 +4,16 @@
 
 .DESCRIPTION
   doctor      Show configuration and local service status (no secrets, no inference).
+  demo        Start a temporary API, mock worker and fresh database with the built console.
+  demo-check  Rehearse the temporary demo in Edge, check its ledger and exit.
   setup       Create .venv if needed, install dependencies, start local PostgreSQL,
               wait for readiness, migrate and seed the demo database.
   start       Start PostgreSQL if stopped, check the schema, run the API on 127.0.0.1:8000
               in the foreground (Ctrl+C stops the API). Does not reseed.
   browser     Build and test the console against isolated schemas with Edge.
-  verify      Run the backend CI test selection and both local scenario modes.
+  verify      Run backend lint, the CI test selection and both local scenario modes.
+  metrics     Read a summary from the local demo database.
+  recovery    Test the package, restore, shared roles and worker alerts in isolated containers.
   test        Run the test suite against the separate local test database.
   stop        Stop PostgreSQL. Data is preserved in the ops-agent-pgdata volume.
   status      Show the container state.
@@ -19,7 +23,10 @@
   file named .env.postgres. The project .env is never read or modified by this script.
   DATABASE_URL and TEST_DATABASE_URL are set only for the commands this script
   launches, and restored afterwards, so the local database is used even when the
-  project .env points elsewhere.
+  project .env points elsewhere. If Windows reserves 55432, set OPS_AGENT_PG_PORT
+  to an available port in each demo terminal. Verification uses dynamic ports.
+  Select a local Docker context with DOCKER_HOST unset. Persistent commands
+  use the checked context for the entire operation.
 
 .EXAMPLE
   .\scripts\dev.ps1 setup
@@ -29,7 +36,7 @@
 [CmdletBinding()]
 param(
     [Parameter(Position = 0)]
-    [ValidateSet('help', 'doctor', 'setup', 'start', 'worker', 'migrate', 'browser', 'verify', 'test', 'stop', 'status', 'reset-demo')]
+    [ValidateSet('help', 'doctor', 'setup', 'start', 'worker', 'migrate', 'demo', 'demo-check', 'browser', 'verify', 'metrics', 'recovery', 'test', 'stop', 'status', 'reset-demo')]
     [string]$Command = 'help',
     [string[]]$PytestArgs = @(),
     [int]$ApiPort = 8000
@@ -46,6 +53,21 @@ $ComposeProject = 'ops-agent-local'
 $Container = 'ops-agent-postgres'
 $Volume = 'ops-agent-pgdata'
 $DefaultPgPort = 55432
+
+function Assert-LocalPort([string]$Port) {
+    if ($Port -notmatch '^[1-9][0-9]{0,4}\z' -or [int]$Port -gt 65535) {
+        throw 'OPS_AGENT_PG_PORT must be a valid local port number.'
+    }
+}
+
+# Compose gives shell variables priority over --env-file. Keep credentials
+# consistent with the file used by the app, including on the first volume init.
+if ($Command -in @('doctor', 'setup', 'start', 'worker', 'migrate', 'metrics', 'test', 'stop', 'status', 'reset-demo')) {
+    if ($env:OPS_AGENT_PG_PORT) { Assert-LocalPort $env:OPS_AGENT_PG_PORT }
+    if ($env:OPS_AGENT_DB_PASSWORD -or $env:OPS_AGENT_PG_ADMIN_PASSWORD) {
+        throw 'Unset OPS_AGENT_DB_PASSWORD and OPS_AGENT_PG_ADMIN_PASSWORD before using the persistent demo.'
+    }
+}
 
 function Write-Step([string]$Message) { Write-Host "==> $Message" -ForegroundColor Cyan }
 
@@ -74,12 +96,24 @@ function Assert-Docker {
     if (-not (Get-Command docker -ErrorAction SilentlyContinue)) {
         throw 'Docker CLI not found. Install Docker Desktop, or provide your own local PostgreSQL and set DATABASE_URL.'
     }
-    $null = Invoke-Probe 'docker' @('info', '--format', '{{.ServerVersion}}')
+    # Check CLI metadata before contacting an engine, even for stop and reset-demo.
+    if ($env:DOCKER_HOST) { throw 'Unset DOCKER_HOST and select a local Docker context.' }
+    $context = Invoke-Probe 'docker' @('context', 'show')
+    if ($LASTEXITCODE -ne 0 -or $context -isnot [string] -or -not $context) {
+        throw 'Cannot determine the current Docker context.'
+    }
+    $endpoint = Invoke-Probe 'docker' @('context', 'inspect', $context, '--format', '{{.Endpoints.docker.Host}}')
+    if ($LASTEXITCODE -ne 0 -or $endpoint -isnot [string] -or
+        $endpoint -cnotmatch '^(unix:///|npipe:////\./pipe/)') {
+        throw 'Select a local Docker socket or named pipe.'
+    }
+    $script:LocalDockerContext = $context
+    $null = Invoke-Probe 'docker' @('--context', $LocalDockerContext, 'info', '--format', '{{.ServerVersion}}')
     if ($LASTEXITCODE -ne 0) { throw 'Docker daemon is not running. Start Docker Desktop and retry.' }
 }
 
 function Test-VolumeExists {
-    $null = Invoke-Probe 'docker' @('volume', 'inspect', $Volume)
+    $null = Invoke-Probe 'docker' @('--context', $LocalDockerContext, 'volume', 'inspect', $Volume)
     return ($LASTEXITCODE -eq 0)
 }
 
@@ -108,16 +142,29 @@ function Initialize-DbEnvFile {
     [System.IO.File]::WriteAllLines($DbEnvFile, $content, (New-Object System.Text.UTF8Encoding($false)))
 }
 
+function ConvertFrom-LocalDatabaseSettings([string[]]$Lines) {
+    $values = @{}
+    foreach ($line in $Lines) {
+        if ($line -match '^\s*(#|$)') { continue }
+        if ($line -cnotmatch '^(OPS_AGENT_PG_PORT|OPS_AGENT_PG_ADMIN_PASSWORD|OPS_AGENT_DB_PASSWORD)=(.*)$' -or
+            $values.ContainsKey($Matches[1])) {
+            throw 'Unexpected or duplicate entry in .env.postgres. Restore the generated file.'
+        }
+        $values[$Matches[1]] = $Matches[2]
+    }
+    foreach ($key in 'OPS_AGENT_DB_PASSWORD', 'OPS_AGENT_PG_ADMIN_PASSWORD') {
+        if ($values[$key] -cnotmatch '^[0-9a-f]{48}\z') {
+            throw 'Invalid or missing generated credential in .env.postgres. Restore the original file.'
+        }
+    }
+    Assert-LocalPort $values['OPS_AGENT_PG_PORT']
+    if ($env:OPS_AGENT_PG_PORT) { $values['OPS_AGENT_PG_PORT'] = $env:OPS_AGENT_PG_PORT }
+    return $values
+}
+
 function Read-DbEnv {
     if (-not (Test-Path $DbEnvFile)) { throw 'Missing .env.postgres. Run: .\scripts\dev.ps1 setup' }
-    $values = @{}
-    foreach ($line in [System.IO.File]::ReadAllLines($DbEnvFile)) {
-        if ($line -match '^\s*([A-Z_][A-Z0-9_]*)=(.*)$') { $values[$Matches[1]] = $Matches[2].Trim() }
-    }
-    foreach ($key in 'OPS_AGENT_PG_PORT', 'OPS_AGENT_DB_PASSWORD') {
-        if (-not $values.ContainsKey($key) -or -not $values[$key]) { throw ".env.postgres is missing $key." }
-    }
-    return $values
+    return ConvertFrom-LocalDatabaseSettings ([System.IO.File]::ReadAllLines($DbEnvFile))
 }
 
 function Get-LocalUrl([hashtable]$DbEnv, [string]$Database) {
@@ -125,7 +172,8 @@ function Get-LocalUrl([hashtable]$DbEnv, [string]$Database) {
 }
 
 function Invoke-Compose([string[]]$Arguments) {
-    Invoke-Native 'docker' (@('compose', '--project-name', $ComposeProject, '--file', $ComposeFile,
+    $null = Read-DbEnv
+    Invoke-Native 'docker' (@('--context', $LocalDockerContext, 'compose', '--project-name', $ComposeProject, '--file', $ComposeFile,
                               '--env-file', $DbEnvFile) + $Arguments) "docker compose $($Arguments[0])"
 }
 
@@ -133,7 +181,7 @@ function Wait-Database([int]$TimeoutSeconds = 90) {
     Write-Step 'Waiting for PostgreSQL to become healthy'
     $deadline = (Get-Date).AddSeconds($TimeoutSeconds)
     while ((Get-Date) -lt $deadline) {
-        $health = Invoke-Probe 'docker' @('inspect', '--format', '{{.State.Health.Status}}', $Container)
+        $health = Invoke-Probe 'docker' @('--context', $LocalDockerContext, 'inspect', '--format', '{{.State.Health.Status}}', $Container)
         if ($LASTEXITCODE -eq 0 -and $health -eq 'healthy') { return }
         Start-Sleep -Seconds 2
     }
@@ -151,16 +199,22 @@ function Start-Database {
 # Run a block with DATABASE_URL / TEST_DATABASE_URL pointing at the local container, then restore.
 function Invoke-WithLocalDatabase([string]$Database, [scriptblock]$Block, [hashtable]$Extra = @{}) {
     $dbEnv = Read-DbEnv
-    $names = @('DATABASE_URL', 'TEST_DATABASE_URL') + @($Extra.Keys)
+    # libpq can use an inherited host address even for a loopback URL.
+    $libpq = @([Environment]::GetEnvironmentVariables('Process').Keys | Where-Object { $_ -like 'PG*' })
+    $names = @('DATABASE_URL', 'TEST_DATABASE_URL') + @($Extra.Keys) + $libpq
     $saved = @{}
     foreach ($name in $names) { $saved[$name] = [Environment]::GetEnvironmentVariable($name, 'Process') }
     try {
+        foreach ($name in $libpq) { Remove-Item -LiteralPath "Env:\$name" }
         [Environment]::SetEnvironmentVariable('DATABASE_URL', (Get-LocalUrl $dbEnv $Database), 'Process')
         [Environment]::SetEnvironmentVariable('TEST_DATABASE_URL', (Get-LocalUrl $dbEnv 'ops_agent_test'), 'Process')
         foreach ($name in $Extra.Keys) { [Environment]::SetEnvironmentVariable($name, $Extra[$name], 'Process') }
         & $Block
     } finally {
-        foreach ($name in $names) { [Environment]::SetEnvironmentVariable($name, $saved[$name], 'Process') }
+        foreach ($name in $names) {
+            if ($null -eq $saved[$name]) { Remove-Item -LiteralPath "Env:\$name" -ErrorAction SilentlyContinue }
+            else { [Environment]::SetEnvironmentVariable($name, $saved[$name], 'Process') }
+        }
     }
 }
 
@@ -197,7 +251,7 @@ function Invoke-Start {
         Write-Host "API: http://127.0.0.1:$ApiPort/docs   health: http://127.0.0.1:$ApiPort/health/ready" -ForegroundColor Green
         Write-Host 'Press Ctrl+C to stop the API. PostgreSQL keeps running; use .\scripts\dev.ps1 stop.'
         Invoke-Native $Python @('-m', 'uvicorn', 'ops_agent.main:app', '--host', '127.0.0.1', '--port', "$ApiPort",
-                               '--no-proxy-headers') 'API server'
+                               '--no-proxy-headers', '--no-access-log') 'API server'
     }
 }
 
@@ -246,44 +300,63 @@ function Invoke-ResetDemo {
     Write-Host 'Local demo data deleted. Run .\scripts\dev.ps1 setup to recreate it.'
 }
 
-switch ($Command) {
-    'help'       { Get-Help $PSCommandPath -Detailed }
-    'doctor'     { Invoke-Doctor }
-    'setup'      { Invoke-Setup }
-    'start'      { Invoke-Start }
-    'worker' {
-        Assert-Python
-        Start-Database
-        Invoke-WithLocalDatabase 'ops_agent' {
-            Invoke-Native $Python @('-m', 'ops_agent.doctor') 'Doctor'
-            Write-Step 'Running the investigation worker locally. Press Ctrl+C to stop.'
-            Invoke-Native $Python @('-m', 'ops_agent.worker') 'Worker'
+Push-Location -LiteralPath $Root
+try {
+    switch ($Command) {
+        'help'       { Get-Help $PSCommandPath -Detailed }
+        'doctor'     { Invoke-Doctor }
+        'setup'      { Invoke-Setup }
+        'demo' {
+            Assert-Python
+            & $Python -B -m scripts.demo --port $ApiPort
+            if ($LASTEXITCODE) { throw "Temporary demo failed (exit code $LASTEXITCODE)." }
         }
-    }
-    'migrate' {
-        Assert-Python
-        Start-Database
-        Invoke-WithLocalDatabase 'ops_agent' {
-            Invoke-Native $Python @((Join-Path $Root 'scripts\migrate.py')) 'Migration'
+        'demo-check' {
+            Assert-Python
+            Invoke-Native $Python @('-B', '-m', 'scripts.demo', '--check') 'Demo rehearsal'
         }
+        'start'      { Invoke-Start }
+        'worker' {
+            Assert-Python
+            Start-Database
+            Invoke-WithLocalDatabase 'ops_agent' {
+                Invoke-Native $Python @('-m', 'ops_agent.doctor') 'Doctor'
+                Write-Step 'Running the investigation worker locally. Press Ctrl+C to stop.'
+                Invoke-Native $Python @('-m', 'ops_agent.worker') 'Worker'
+            }
+        }
+        'migrate' {
+            Assert-Python
+            Start-Database
+            Invoke-WithLocalDatabase 'ops_agent' {
+                Invoke-Native $Python @((Join-Path $Root 'scripts\migrate.py')) 'Migration'
+            }
+        }
+        'browser' {
+            Assert-Python
+            Invoke-Native 'npm.cmd' @('--prefix', 'web', 'run', 'build') 'Console build'
+            Invoke-Native $Python @('-B', '-m', 'scripts.local_checks', 'browser') 'Browser verification'
+        }
+        'verify' {
+            Assert-Python
+            & (Join-Path $Root 'tests/test_dev.ps1')
+            Invoke-Native $Python @('-B', '-m', 'scripts.local_checks', 'verify') 'Backend verification'
+        }
+        'metrics' {
+            Assert-Python
+            Invoke-WithLocalDatabase 'ops_agent' {
+                Invoke-Native $Python @('-B', '-m', 'scripts.operations') 'Metrics'
+            } @{ PYTHON_DOTENV_DISABLED = '1' }
+        }
+        'recovery' {
+            Assert-Python
+            Invoke-Native $Python @('-B', '-m', 'scripts.recovery', '--build') 'Recovery drill'
+        }
+        'test'       { Invoke-Test }
+        'stop'       { Invoke-Stop }
+        'status'     { Invoke-Status }
+        'reset-demo' { Invoke-ResetDemo }
     }
-    'browser' {
-        Assert-Python
-        Invoke-Native 'npm.cmd' @('--prefix', 'web', 'run', 'build') 'Console build'
-        Start-Database
-        Invoke-WithLocalDatabase 'ops_agent_test' {
-            Invoke-Native $Python @('-m', 'scripts.browser_checks') 'Browser verification'
-        } @{ OPS_AGENT_TEST_USE_DEV_DATABASE = '1' }
-    }
-    'verify' {
-        Assert-Python
-        Start-Database
-        Invoke-WithLocalDatabase 'ops_agent_test' {
-            Invoke-Native $Python @('-m', 'scripts.verify_backend') 'Backend verification'
-        } @{ OPS_AGENT_TEST_USE_DEV_DATABASE = '1' }
-    }
-    'test'       { Invoke-Test }
-    'stop'       { Invoke-Stop }
-    'status'     { Invoke-Status }
-    'reset-demo' { Invoke-ResetDemo }
+} finally {
+    Pop-Location
 }

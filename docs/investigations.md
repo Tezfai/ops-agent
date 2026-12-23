@@ -1,11 +1,25 @@
 # Investigation handoff
 
-[Project plan](../OPS_AGENT_BUILD_GUIDE.md) · [Checkpoint](implementation-status.md) · [Setup](../README.md)
+[Demo](demo.md) · [Architecture](architecture.md) · [API reference](api.md) · [Checkpoint](implementation-status.md)
 
 ## Verification boundary
 
+Run `./scripts/dev.ps1 demo-check` after building the console to exercise
+the actual four-capture seed with a separate worker. The walkthrough
+uses the same customer twice. After approval, the prior refund and two
+unrelated invoices produce a second case with no new proposal. The
+isolated browser suite below also tests a customer with just two payments
+on distinct invoices.
+
 Run `./scripts/dev.ps1 verify` from the project root for the same backend
 checks as GitHub Actions, including crash recovery in an isolated schema.
+For the packaged services, `./scripts/dev.ps1 recovery` waits out a real
+lease after a post-commit crash, verifies the exact receipt on replay, then
+restores an in-memory backup into a new database. A second isolated
+database checks shared roles, API access to the completed run and evidence,
+reviewer approval, receipt replay and missing or stale worker alerts. See the
+[operations runbook](operations.md) for the measured results and how to
+correlate the queue request, worker steps and approval without logging evidence.
 Run `./scripts/dev.ps1 browser` for the separate isolated Playwright checks.
 They reload an active run, check its ID, exercise two reviewer contexts,
 replay a receipt, verify one refund, and cover rejection and separate invoices.
@@ -35,14 +49,17 @@ must still be able to open and dismiss the confirmation.
 ## Operator walkthrough
 
 Follow the [console setup](../README.md#operator-console). In the local
-analyst persona choose New case, describe two synthetic CAD 29 charges,
+analyst persona choose **Use sample request** in an empty queue or
+**New case** to describe two synthetic CAD 29 charges,
 create the case, select **Simulation · scripted model** and choose
 **Investigate**. Reload to reconnect. Compare invoice
 references, invoice totals, payment methods and capture times. Matching
 amounts across different invoices do not establish a duplicate. Click a short reference to expand it.
 A fresh demo has an eligible duplicate. Previously refunded evidence may
 lead to a different decision. The queue counts the latest run per case.
-Search and state filters live in the URL fragment. Open a case and use its back link to restore the filtered list.
+Search by a displayed reference including its `#`, a customer or request
+text. **Clear filters** resets both the search and state. Search and state
+filters live in the URL fragment. Open a case and use its back link to restore the filtered list.
 When one proposal spans multiple cases, following a sibling link retains the
 original queue and filters. Standalone Review links open unfiltered Cases.
 Refresh to see new work.
@@ -64,12 +81,14 @@ another analyst originally created a reused proposal.
 Switch the local demo selector to Reviewer and choose Review. Open the
 pending proposal and inspect its linked case, amount, actor and evidence
 version. The pending review shows evidence from the first linked case
-when available. If the target payment is missing, the console withholds
-approval. Ask an analyst to investigate the payment and reopen the proposal.
-Server-authorized rejection and invalidation remain available. Compare the target invoice with unrelated equal amounts.
-Capture times include seconds. A historical receipt preserves the original
-refund even if payment data changes. Approve only in this synthetic workflow, or choose a rejection
-reason. Invalidate is reserved for stale proposals. After a connection
+when available. If the target or another distinct capture on its invoice
+is missing, the console withholds approval. Ask an analyst to investigate
+the payment and reopen the proposal. Server-authorized rejection and
+invalidation remain available. Compare the target invoice with unrelated
+equal amounts. Capture times include seconds. A historical receipt preserves
+the original refund even if payment data changes. Approve only in this
+synthetic workflow, or choose a rejection reason. Invalidate is reserved
+for stale proposals. After a connection
 failure, check the refreshed proposal before retrying. Activity opens
 case timelines for analysts and reviewers. Auditors see terminal proposal
 history. Shared mode uses the OIDC workspace login and never shows a role
@@ -106,6 +125,10 @@ in separate PowerShell terminals. Stop either with Ctrl+C.
 
 In a third terminal, use the local analyst persona.
 
+Alternatively, run the same requests in a second terminal while
+`./scripts/dev.ps1 demo` is running on port 8000. That launcher starts the
+worker and supplies a fresh database for you.
+
 ```powershell
 $base = 'http://127.0.0.1:8000'
 $analyst = @{ 'X-Demo-Persona' = 'analyst' }
@@ -124,7 +147,9 @@ Invoke-RestMethod "$path/events" -Headers $analyst | ConvertTo-Json -Depth 5
 Repeat the GETs to refresh. A fresh seed produces one pending proposal for
 CAD 29.00. Existing pending proposals can be reused. A prior approval
 changes the evidence. No refund occurs in this walkthrough. Use the separate
-[human review instructions](../README.md#simulated-refund-workflow) to review.
+[human review instructions](demo.md) to review the linked proposal.
+The [API example](api.md#simulated-refund-workflow) exercises a direct
+proposal in a separate session.
 
 ## Console API contract
 
@@ -209,16 +234,20 @@ requires the existing version, identity and approval idempotency checks.
 | Observation | Meaning |
 | --- | --- |
 | proposed | A proposal was created or reused. Its current status comes from the proposal endpoint. |
-| no_refund | The script saw no duplicate candidate in the listed evidence. |
+| no_refund | The worker found no conflicting candidate or ambiguity after checking the listed evidence again. |
+| possible_duplicate | The provider returned no refund despite a possible duplicate. The worker requests clarification and leaves the ledger untouched. Inspect the invoice before another investigation. |
+| multiple_candidates | Two or more invoice pairs could be duplicates. The worker cannot choose between them using the supplied evidence. Check the disputed charge with the customer. |
 | clarify | Inspect decision_reason. Compare invoice amount and currency for amount_mismatch or currency_mismatch. Check capture times or ask which charge is disputed for ambiguous evidence. For evidence_changed, resolve any linked blocker first, then start a fresh investigation. |
 | existing_proposal_stale | An existing pending proposal needs human review even when the model no longer finds a duplicate. Read blocking_proposal_id and stale_reason. |
 | multiple_pending_reviews | Multiple stale proposals match the listed evidence. No single link is inferred. Use the scoped pending queue to inspect them; the case needs information, not automatic resolution. |
-| policy_refused | The backend blocked an attempted proposal. Show the specific reason from the tool event. |
+| policy_refused | The backend refused a proposal on current evidence. Check the tool reason. A blocked attempt due to changed evidence or multiple candidates can instead end in clarification. |
 | Other error or timeout | Incomplete investigation. Never display it as a successful negative decision. |
 
 ## Provider calls
 
-The [configuration guide](../README.md#investigation-providers) covers setup.
+The [owner checklist](owner-setup.md) covers setup. Use the persistent
+development launcher for optional providers. The temporary demo always
+selects the built-in scripted provider.
 The optional provider must match `MODEL_PROVIDER` on the API and worker.
 An empty request uses the configured default for mock or local. Hosted
 inference requires `{"provider":"openai"}`, enabled settings and the seeded
@@ -266,6 +295,14 @@ or rejected decision. Confirm the final state and proposal separately.
 No raw provider bodies or private reasoning are stored.
 
 ## Boundaries and recovery
+
+- The current head is `0008_runtime_health`. Stop both old processes,
+  back up, migrate and verify [shared grants](operations.md#migrate-and-verify-two-service-accounts)
+  where applicable. Restart the worker before routing shared API traffic.
+- For a stalled case, keep the run ID and check `GET /health/worker`.
+  Missing or stale polls, old queued work and overdue leases can all make
+  shared readiness return 503. Inspect the [worker signal](operations.md#monitor-the-worker-separately)
+  and the original run before submitting another investigation.
 
 - The script examines all payments for the case customer. It does not interpret
   natural language or follow instructions embedded in the report. It receives

@@ -1,0 +1,271 @@
+/* Queue and first-use sample */
+.linkButton {
+  color: var(--accent);
+  border: none;
+  box-shadow: none;
+  background: transparent;
+  padding: 7px;
+  font-size: 13px;
+  white-space: nowrap;
+}
+.bar .linkButton { margin-right: auto; }
+.sampleCase {
+  border-top: 1px solid var(--line);
+  padding: 34px clamp(18px, 3vw, 42px);
+  display: flex;
+  align-items: center;
+  gap: 28px;
+  background: radial-gradient(ellipse 35% 140% at 3% 45%, #8162ff20, transparent);
+}
+.sampleCase p { margin: 6px 0; }
+.sampleCase blockquote { margin: 0; color: #ded9ff; line-height: 1.6; }
+.sampleCase button {
+  flex: none;
+  margin-left: auto;
+  font-size: 13px;
+  background: #9684ff18;
+  border-color: #ae99ff66;
+}
+.sampleArt {
+  position: relative;
+  flex: 0 0 82px;
+  height: 70px;
+}
+.sampleArt svg {
+  position: absolute;
+  width: 66px;
+  height: 58px;
+  stroke-width: .85;
+  color: #d4caff;
+  fill: #5936af;
+  transform: rotate(-15deg);
+}
+.sampleArt svg + svg {
+  color: #eeeaff;
+  fill: #8062eeba;
+  transform: translate(18px, 12px) rotate(10deg);
+  filter: drop-shadow(0 6px 12px #39219288);
+}
+.iconTitle, .otherInvoices {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+}
+.iconTitle svg, .list > svg:first-child { color: var(--accent); width: 19px; height: 19px; }
+.request p { margin: 14px 0 0; color: #dfdeef; }
+.list > div { flex: 1; min-width: 10rem; }
+.list small { display: block; margin-top: 4px; }
+.list strong { font-weight: 590; }
+.list { gap: 18px; }
+.list > svg:last-child { color: var(--muted); }
+
+/* Tool results and case history */
+.trace { list-style: none; padding: 0; border-block: 1px solid var(--line); }
+.trace li { display: flex; align-items: center; gap: 12px; padding-block: 12px; }
+.trace li + li { border-top: 1px solid var(--line); }
+.trace b { font-size: 13px; font-weight: 580; }
+.trace small { display: block; }
+.trace li > small { margin-left: auto; white-space: nowrap; }
+.step {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 28px;
+  height: 28px;
+  font-size: 12px;
+  font-weight: 650;
+  border-radius: 50%;
+  color: #d3c9ff;
+  background: #a190ff1e;
+  border: 1px solid #b19efe40;
+}
+.investigation h3 { font-size: 16px; margin-bottom: 7px; }
+.runningHint { color: var(--accent); }
+.runningHint svg { animation: pulse 1.5s ease-in-out infinite alternate; }
+@keyframes pulse { to { opacity: .4; } }
+.timeline .event {
+  position: relative;
+  margin: 0 0 0 8px;
+  padding: 0 0 18px 22px;
+  border: none;
+  font-size: 13px;
+}
+.timeline h2 { margin-bottom: 22px; }
+.timeline .event:last-child { padding-bottom: 0; }
+.timeline .event:not(:last-child)::before {
+  content: "";
+  position: absolute;
+  inset: 8px auto -7px 0;
+  border-left: 1px solid #b5a2ff42;
+}
+.timeline .event::after {
+  content: "";
+  position: absolute;
+  width: 7px;
+  height: 7px;
+  left: -3px;
+  top: 5px;
+  border-radius: 50%;
+  background: #baaeff;
+  box-shadow: 0 0 0 4px #aa9bff14;
+}
+.timeline .event b { font-weight: 600; }
+
+/* The proposal is adjacent to, and never overlays, the payment records. */
+.reviewLayout {
+  display: grid;
+  grid-template-columns: minmax(0, 1.8fr) minmax(330px, 1fr);
+  gap: 20px;
+  align-items: start;
+}
+.reviewLayout > div { min-width: 0; }
+.reviewHeading .eyebrow { margin-bottom: 9px; }
+.reviewHeading h1 { letter-spacing: -.04em; font-size: clamp(24px, 2.25vw, 34px); }
+.evidence { container-type: inline-size; }
+.paymentGrid {
+  display: grid;
+  gap: 12px;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  margin-top: 16px;
+}
+.evidence article {
+  border: 1px solid var(--line);
+  margin: 0;
+  border-radius: 14px;
+  padding: 16px;
+  background: #0e0e2147;
+  min-width: 0;
+}
+.evidence article.target {
+  color: #f4f1ff;
+  border-color: #b097ff94;
+  box-shadow: inset 0 1px #ffffff1c, 0 0 28px #8250e018;
+  background: linear-gradient(120deg, #aa88ff22, #6755f320), #6e59c412;
+}
+.evidence article b { font-size: 16px; }
+.evidence article .between { flex-wrap: wrap; margin-bottom: 5px; }
+.evidence article strong { font-size: 12px; color: #d7cbff; }
+.evidence article dl {
+  margin: 12px 0 0;
+  padding-top: 13px;
+  border-top: 1px solid var(--line);
+  font-size: 12.5px;
+  gap: 7px 10px;
+  align-items: center;
+}
+.evidence article dd { line-height: 1.45; }
+.evidence article dd:nth-of-type(-n+2) { margin-left: -3px; }
+.evidence p { font-size: 13px; margin: 7px 0 0; }
+.evidence .invoiceSummary { margin-top: 16px; color: #e1ddfa; }
+.otherInvoices {
+  margin: 24px 0 0;
+  font-weight: 570;
+  color: var(--muted);
+}
+.otherInvoices::after {
+  content: "";
+  border-top: 1px solid var(--line);
+  flex: 1;
+  margin-left: 4px;
+}
+.jumpDecision { display: none; }
+.ref button { min-height: 25px; }
+.ref button + button { min-width: 25px; justify-content: center; }
+.ref button:hover { background-color: #c8baff1a; }
+.proposal {
+  background: linear-gradient(134deg, #c4baff18, #8c8cfa08 72%), #14142b97;
+}
+.proposal h3 {
+  font-size: 27px;
+  letter-spacing: -.045em;
+  margin: 20px 0 12px;
+}
+.proposal dl { margin: 18px 0 0; border-top: 1px solid var(--line); padding-top: 17px; }
+.proposal .reviewHint { font-size: 13px; }
+.proposal p:last-child { margin: 17px 0 0; }
+.actions { margin-top: 21px; }
+.actions button { flex: 1; justify-content: center; padding: 11px 15px; }
+.actions button.primary { flex: 1.5; }
+.historyLayout > p { margin-bottom: 20px; }
+.receipt {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 8px;
+  margin-top: 20px;
+  padding: 20px;
+  border-radius: 15px;
+  border: 1px solid #7af2df46;
+  background: radial-gradient(ellipse 120% 95% at 90% 10%, #438ead32, transparent),
+    linear-gradient(130deg, #5de6cf1f, #86b4fc0c);
+}
+.receipt .seal { width: 28px; height: 28px; margin-bottom: 8px; }
+.receipt strong { font-size: 26px; letter-spacing: -.045em; color: #f5fffc; }
+.receiptNumber {
+  margin-top: 6px;
+  padding-top: 12px;
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  border-top: 1px dashed #a0f5ed61;
+}
+.receiptNumber small { flex: none; }
+.receiptNumber .ref { min-width: 0; }
+.confirmPayment { display: block; font-family: monospace; line-height: 1.65; }
+@container (width < 550px) {
+  .paymentGrid { grid-template-columns: minmax(0, 1fr); }
+}
+@media (min-width: 781px) and (min-height: 760px) {
+  .reviewLayout > .decisionContent { position: sticky; top: 89px; }
+}
+@media (min-width: 781px) {
+  .historyLayout .withReceipt {
+    display: grid;
+    gap: 0 6%;
+    grid-template-columns: minmax(0, 1.4fr) minmax(260px, 1fr);
+    padding: clamp(24px, 3vw, 42px);
+  }
+  .historyLayout .withReceipt .receipt {
+    grid-column: 2;
+    grid-row: 1 / 4;
+    margin-top: 0;
+    justify-content: center;
+    padding: clamp(22px, 3vw, 44px);
+    background:
+      radial-gradient(ellipse at 70% 0, #47c2b13b, transparent 70%),
+      repeating-radial-gradient(ellipse at 117% -60%, transparent 0 15px, #bdfbff0c 16px, transparent 17px),
+      #14323994;
+  }
+  .historyLayout .receipt .seal { width: 44px; height: 44px; margin-bottom: 18px; }
+  .historyLayout .receipt strong { font-size: clamp(28px, 2.5vw, 38px); }
+}
+@media (max-width: 1150px) {
+  .sampleCase { flex-wrap: wrap; gap: 18px; }
+  .sampleCase button { margin-left: 0; }
+  .sampleArt { display: none; }
+}
+@media (max-width: 780px) {
+  .reviewLayout { grid-template-columns: minmax(0, 1fr); gap: 16px; }
+  .sampleCase { padding: 22px 16px; }
+  .paymentGrid { gap: 10px; }
+  .evidence article { padding: 14px; }
+  .ref button, .ref button + button { min-width: 34px; min-height: 34px; }
+  .ref button:first-child { min-width: 0; }
+  .list { gap: 9px; }
+  .list > div { flex: 1 0 75%; }
+  .list > strong { margin-right: auto; }
+  .jumpDecision { display: flex; order: 1; }
+  .queue:has(.sampleCase) { display: flex; flex-direction: column; }
+  .sampleCase { order: -1; border: none; border-bottom: 1px solid var(--line); }
+  .bar .linkButton { order: 3; }
+  .cards { margin-bottom: 16px; }
+}
+@media (max-width: 365px) {
+  .evidence article dl, .proposal dl { grid-template-columns: 1fr; gap: 1px; }
+  .panel dl dt:not(:first-child) { margin-top: 8px; }
+  .panel dl dt { font-size: 12px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .runningHint svg { animation: none; }
+}

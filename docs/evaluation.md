@@ -1,11 +1,29 @@
 # Evaluation catalog and QLoRA diagnostic
 
-Feature 8 · 20 December 2026 · catalog v1
+Catalog v1 · Feature 8 evidence · Offline checks repeated 22 December 2026
 
 The adapter passed 15 of 20 cases and missed **every eligible duplicate**.
 The base passed five of 20 and failed every negative case. Both achieve a
 50% balanced score. The adapter remains experimental and unavailable in
 investigations.
+
+The [shared-mode checks](operations.md#production-hardening-on-2026-12-22)
+exercise the mock worker and access controls. They add no model calls,
+training examples or scores to this historical comparison. Worker health
+does not measure model quality.
+
+The 15 negative cases account for 75% of this validation sample. A model
+can therefore pass three quarters of the cases while identifying zero
+eligible duplicates. Compare the two group rates before the overall rate.
+The [three-minute tour](demo.md) shows the five regressions in the UI.
+The [experiment reference](experiments.md) separates the historical CLI
+and training recipes from the offline diagnostic.
+
+The [current worker](architecture.md#how-the-worker-checks-a-model-answer)
+asks for clarification when a model dismisses a possible duplicate.
+That safeguard cannot turn a historical miss into a pass. The December 22
+checks verified the archive and the console's comparison without running
+inference, changing the prompts or rescoring the cases.
 
 ## Inspect the results
 
@@ -114,6 +132,15 @@ is reconstructed from that description. Keep hosted, Ollama and matched
 validation results separate.
 
 ## Reproduce the checks offline
+
+After building the console, `./scripts/dev.ps1 demo-check` verifies the
+5/20 and 15/20 totals, the two 50% balanced scores and five regressions.
+It reads the portable catalog. It does not retrain or rescore either model.
+
+Manual workflow dispatch offers a separate `training_utilities` check.
+It runs the export diagnostic and three tests for padding, fixture isolation
+and grading. The [operations runbook](operations.md#linux) gives the exact
+selection. A missing private comparison remains unavailable on CI.
 
 Use the existing application environment in the project root. The first
 command reads only the frozen v1.1 exports, configuration and available

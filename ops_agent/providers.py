@@ -13,7 +13,7 @@ from pydantic import AwareDatetime, BaseModel, Field, StrictBool, StrictInt, Val
 from ops_agent.agent import ModelTurn, OpenAIModel, ToolCall
 from ops_agent.demo import DEMO_CUSTOMER_ID, LOCAL_DEMO_WORKSPACE
 from ops_agent.errors import PolicyRefusal
-from ops_agent.gateway import MAX_PAYMENTS, Clarification
+from ops_agent.gateway import MAX_PAYMENTS, Clarification, parse_model_json
 from ops_agent.local_model import LocalChatModel
 from ops_agent.models import SCRIPTED_MODEL_ID, Run, ToolEvent
 from ops_agent.settings import Settings, valid_identifier
@@ -129,7 +129,9 @@ def decode(provider: str, data: dict) -> ModelTurn:
     """Normalize one completed envelope. No provider text is a trusted outcome."""
     if not isinstance(data, dict) or data.get("error"):
         raise ProviderFailure("provider_failure")
-    usage = data.get("usage") if isinstance(data.get("usage"), dict) else {}
+    usage = data.get("usage")
+    if not isinstance(usage, dict):
+        usage = {}
     reported = data.get("model")
     calls, content = [], ""
     if provider == "local":
@@ -205,7 +207,7 @@ async def _request(target: Target, history: list[dict], settings: Settings, tran
                 if len(raw) + len(chunk) > 131072:
                     raise ProviderFailure("provider_response_too_large")
                 raw.extend(chunk)
-    return decode(target.provider, json.loads(raw))
+    return decode(target.provider, parse_model_json(raw))
 
 
 def invoke(target: Target, history: list[dict], settings: Settings, timeout: float, transport=None) -> ModelTurn:

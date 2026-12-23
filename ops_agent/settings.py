@@ -10,7 +10,7 @@ from __future__ import annotations
 import ipaddress
 import os
 import re
-from collections.abc import Mapping
+from collections.abc import Mapping, MutableMapping
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TypeGuard
@@ -33,7 +33,7 @@ WEAK_SESSION_SECRETS = frozenset({"dev", "development", "secret", "changeme", "c
 
 # Every setting in the configuration contract, in display order.
 SETTING_NAMES = (
-    "APP_ENV", "AUTH_MODE", "MODEL_PROVIDER", "ALLOW_HOSTED_CALLS",
+    "APP_ENV", "AUTH_MODE", "TRUSTED_PROXY_IPS", "MODEL_PROVIDER", "ALLOW_HOSTED_CALLS",
     "RUN_ACTOR_LIMIT", "RUN_WORKSPACE_LIMIT",
     "HOSTED_DAILY_CALL_LIMIT", "LOCAL_RUN_SECONDS", "HOSTED_RUN_SECONDS",
     "DATABASE_URL", "TEST_DATABASE_URL",
@@ -120,6 +120,7 @@ class Settings:
     oidc_client_secret: Secret
     oidc_redirect_uri: str
     session_secret: Secret
+    trusted_proxy_ips: tuple[str, ...] = ()
     run_actor_limit: int = 4
     run_workspace_limit: int = 16
     hosted_daily_call_limit: int = 10
@@ -207,6 +208,8 @@ class Settings:
                                 f"{MIN_SESSION_SECRET_LENGTH} characters in shared mode.")
         elif self.auth_mode == "oidc":
             problems.append("AUTH_MODE=oidc is only supported with APP_ENV=shared.")
+        if self.trusted_proxy_ips and self.app_env != "shared":
+            problems.append("TRUSTED_PROXY_IPS is only supported with APP_ENV=shared.")
         return problems
 
     def require_runtime_ready(self) -> None:
@@ -239,22 +242,38 @@ def is_loopback_http_url(value: str) -> bool:
             and not {".", ".."}.intersection(parsed.path.split("/")))
 
 
+def clear_libpq_environment(env: MutableMapping[str, str]) -> None:
+    """Isolate disposable CLI runs from libpq routing and connection defaults."""
+    for name in list(env):
+        if name.upper().startswith("PG"):
+            del env[name]
+
+
 def database_target(url: Secret) -> str:
     """Classify a database URL without revealing it: unset, loopback, remote or invalid."""
+    from psycopg import ProgrammingError
+    from psycopg.conninfo import conninfo_to_dict
+
     value = url.reveal()
     if not value:
         return "unset"
+    if not value.startswith(("postgres://", "postgresql://", "postgresql+psycopg://")):
+        return "invalid"
     try:
-        parsed = urlsplit(value)
-        scheme = parsed.scheme.split("+", 1)[0]
-        host = parsed.hostname
-    except ValueError:
+        # Use the probe driver's parser. URL authority alone misses query hosts
+        # and alternate targets in multi-host connection strings.
+        options = conninfo_to_dict(value.replace("postgresql+psycopg://", "postgresql://", 1))
+    except (ValueError, ProgrammingError):
         return "invalid"
-    if scheme not in ("postgres", "postgresql"):
-        return "invalid"
-    if host is None or host in LOOPBACK_HOSTS:
-        # A missing host means a local Unix socket for libpq.
+    if (options.get("service") or options.get("hostaddr")
+            or os.environ.get("PGSERVICE") or os.environ.get("PGHOSTADDR")):
+        # These can redirect even an explicit loopback host. Require opt-in.
+        return "remote"
+    host = str(options.get("host") or os.environ.get("PGHOST") or "")
+    if not host or host.lower() in LOOPBACK_HOSTS:
         return "loopback"
+    if "," in host:
+        return "remote"
     try:
         return "loopback" if ipaddress.ip_address(host).is_loopback else "remote"
     except ValueError:
@@ -281,7 +300,8 @@ def read_raw(environ: Mapping[str, str] | None = None, dotenv_path: Path | None 
     """Merge .env and process values for known settings; the process environment wins."""
     environ = os.environ if environ is None else environ
     file_values: dict[str, str | None] = {}
-    if dotenv_path is not None and dotenv_path.is_file():
+    # dotenv_values does not itself honor the offline test runner's load_dotenv switch.
+    if environ.get("PYTHON_DOTENV_DISABLED") != "1" and dotenv_path is not None and dotenv_path.is_file():
         file_values = dotenv_values(dotenv_path)
     raw: dict[str, str] = {}
     explicit: set[str] = set()
@@ -300,6 +320,18 @@ def read_raw(environ: Mapping[str, str] | None = None, dotenv_path: Path | None 
         else:
             raw[name] = DEFAULTS.get(name, "")
     return raw, frozenset(explicit)
+
+
+def _trusted_proxy_ips(value: str) -> tuple[str, ...]:
+    if not value:
+        return ()
+    try:
+        addresses = [ipaddress.ip_address(part.strip()) for part in value.split(",")]
+        if "%" in value or any(ip.is_unspecified or ip.is_multicast for ip in addresses):
+            raise ValueError
+    except ValueError:
+        raise SettingsError("TRUSTED_PROXY_IPS requires comma-separated individual proxy IP addresses.") from None
+    return tuple(str(ip) for ip in addresses)
 
 
 def load_settings(environ: Mapping[str, str] | None = None,
@@ -323,6 +355,7 @@ def load_settings(environ: Mapping[str, str] | None = None,
         hosted_run_seconds=limit("HOSTED_RUN_SECONDS", 600),
         app_env=_choice("APP_ENV", raw["APP_ENV"], APP_ENVS),
         auth_mode=_choice("AUTH_MODE", raw["AUTH_MODE"], AUTH_MODES),
+        trusted_proxy_ips=_trusted_proxy_ips(raw["TRUSTED_PROXY_IPS"]),
         model_provider=_choice("MODEL_PROVIDER", raw["MODEL_PROVIDER"], MODEL_PROVIDERS),
         allow_hosted_calls=_parse_bool("ALLOW_HOSTED_CALLS", raw["ALLOW_HOSTED_CALLS"]),
         database_url=Secret(raw["DATABASE_URL"]),

@@ -7,10 +7,13 @@ from pathlib import Path
 import pytest
 from sqlalchemy.engine import make_url
 
-TESTS = (
+from ops_agent.settings import clear_libpq_environment
+
+TESTS: tuple[str, ...] = (
     "tests/test_health.py", "tests/test_settings.py", "tests/test_agent.py",
     "tests/test_local_model.py", "tests/test_integration.py",
     "tests/test_sft_dataset.py", "tests/test_sft_v11.py", "tests/test_evaluations.py",
+    "tests/test_operations.py",
 )
 
 
@@ -67,8 +70,13 @@ def main():
         safe = False
     if not safe or os.environ.get("OPS_AGENT_TEST_USE_DEV_DATABASE") != "1":
         raise SystemExit("Requires explicit opt-in and a disposable loopback ops_agent_test database.")
+    clear_libpq_environment(os.environ)
     os.environ.update(DATABASE_URL=value, APP_ENV="test", AUTH_MODE="local_demo",
                       MODEL_PROVIDER="mock", ALLOW_HOSTED_CALLS="false", PYTHON_DOTENV_DISABLED="1")
+    lint = subprocess.run([sys.executable, "-m", "ruff", "check", "--no-cache", "--select", "E9,F",
+                           "ops_agent", "alembic", "scripts", "tests/conftest.py", *TESTS])
+    if lint.returncode:
+        return lint.returncode
     result = run_required_tests()
     if result:
         return result

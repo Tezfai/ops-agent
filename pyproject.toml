@@ -23,7 +23,7 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-test = ["pytest>=8,<10"]
+test = ["pytest>=8,<10", "ruff==0.14.10"]
 
 [tool.setuptools]
 packages = ["ops_agent", "benchmarks"]

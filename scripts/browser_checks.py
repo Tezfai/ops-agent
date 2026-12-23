@@ -20,6 +20,7 @@ from sqlalchemy.orm import Session, sessionmaker
 from ops_agent.database import create_database_engine
 from ops_agent.main import app
 from ops_agent.models import Invoice, Payment
+from ops_agent.settings import clear_libpq_environment
 from ops_agent.worker import ScriptedModel, work_once
 from scripts.run_scenarios import isolated_database, seed_scenario
 
@@ -154,11 +155,12 @@ def main():
         db = make_url(value)
     except Exception:
         raise SystemExit("Missing disposable test database") from None
-    if (db.host != "127.0.0.1" or db.database != "ops_agent_test" or db.query
+    if (db.get_backend_name() != "postgresql" or db.host != "127.0.0.1" or db.database != "ops_agent_test" or db.query
             or os.getenv("OPS_AGENT_TEST_USE_DEV_DATABASE") != "1"):
         raise SystemExit("Only the disposable loopback test database is allowed")
+    clear_libpq_environment(os.environ)
     os.environ.update(DATABASE_URL=value, APP_ENV="test", AUTH_MODE="local_demo", MODEL_PROVIDER="mock",
-                      ALLOW_HOSTED_CALLS="false")
+                      ALLOW_HOSTED_CALLS="false", PYTHON_DOTENV_DISABLED="1")
     engine = create_database_engine(value)
     try:
         for scenario in ("local", "duplicate", "separate", "reject", "replacement", "stale", "race", "lost"):

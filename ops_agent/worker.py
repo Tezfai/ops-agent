@@ -1,24 +1,23 @@
 """Single-process PostgreSQL worker. No session survives a provider call."""
-import logging
 import time
 import uuid
 from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import timedelta
 
-from pydantic import ValidationError
 from sqlalchemy import func, select, text
 from sqlalchemy.exc import DBAPIError, SQLAlchemyError
 from sqlalchemy.orm import Session
 
-from ops_agent import providers
+from ops_agent import providers, telemetry, worker_health
 from ops_agent.actors import PROPOSE, Actor, ActorDenied, membership_actor
 from ops_agent.agent import Model, ModelFailure, ModelTurn, ToolCall
 from ops_agent.database import create_database_engine
 from ops_agent.demo import DEMO_CUSTOMER_ID, LOCAL_DEMO_WORKSPACE
-from ops_agent.gateway import Decision, ScriptedModel, dispatch, reconcile_evidence
+from ops_agent.gateway import Decision, ScriptedModel, assess_payments, dispatch, parse_model_json, reconcile_evidence
 from ops_agent.errors import PolicyRefusal
 from ops_agent.models import AuditEvent, Case, ProviderCall, Run, ToolEvent
+from ops_agent.runtime_access import permissions_ok
 from ops_agent.settings import Settings, load_settings
 
 LEASE = timedelta(seconds=30)
@@ -43,21 +42,29 @@ def bound_waits(session: Session, remaining: timedelta):
         session.execute(text(f"SET LOCAL transaction_timeout = {budget}"))
 
 
-def claim(engine) -> Claim | None:
+def claim(engine, *, poll_settings=None) -> Claim | None:
     with Session(engine) as session, session.begin():
         bound_waits(session, LEASE)
+        if poll_settings and poll_settings.app_env == "shared" and not permissions_ok(session, "worker"):
+            raise SystemExit("Worker database permissions do not match the shared role.")
         run = session.scalar(select(Run).where(
             (Run.state == "queued") | ((Run.state == "running") & (Run.lease_until <= func.clock_timestamp()))
         ).order_by(Run.created_at, Run.id).limit(1).with_for_update(skip_locked=True))
+        if poll_settings:
+            worker_health.heartbeat(session, poll_settings)
         if run is None:
             return None
         now = session.execute(select(func.clock_timestamp())).scalar_one()
         token = uuid.uuid4()
+        reclaimed, provider = run.state == "running", run.provider
         run.state = "running"
         run.started_at = run.started_at or now
         run.lease_token = token
         run.lease_until = min(now + LEASE, run.deadline) if run.deadline > now else now + LEASE
-        return Claim(run.id, token)
+        job = Claim(run.id, token)
+    if reclaimed:
+        telemetry.emit("worker", run_id=job.run_id, provider=provider, result="retry", reason="lease_expired")
+    return job
 
 
 def principal(session: Session, run: Run, item: Case, settings) -> Actor:
@@ -120,6 +127,13 @@ def fenced(engine, job: Claim, settings):
         # Roll back an effect if its transaction crossed either boundary.
         if end >= expiry:
             raise LostLease
+        # Snapshot inside the transaction, publish only once COMMIT has succeeded.
+        provider, state, error = run.provider, run.state, run.error_code
+        tool = session.info.get("tool_summary")
+    if tool:
+        telemetry.emit("tool", provider=provider, run_id=job.run_id, **tool)
+    if state != "running":
+        telemetry.emit("run", run_id=job.run_id, provider=provider, result=state, reason=error)
 
 
 def reserve_call(session: Session, run: Run, step: int, settings: Settings) -> float | None:
@@ -132,7 +146,7 @@ def reserve_call(session: Session, run: Run, step: int, settings: Settings) -> f
     now = session.execute(select(func.clock_timestamp())).scalar_one()
     calls = select(func.count()).select_from(ProviderCall).join(Run).where(Run.provider == run.provider)
     if hosted:
-        count = session.scalar(calls.where(ProviderCall.reserved_at > now - timedelta(hours=24)))
+        count = session.execute(calls.where(ProviderCall.reserved_at > now - timedelta(hours=24))).scalar_one()
         if count >= settings.hosted_daily_call_limit:
             raise providers.ProviderFailure("provider_budget_exhausted")
     elif session.scalar(calls.where(Run.state == "running", Run.lease_until > now,
@@ -145,6 +159,7 @@ def reserve_call(session: Session, run: Run, step: int, settings: Settings) -> f
         raise providers.ProviderFailure("deadline_exceeded")
     run.lease_until = min(now + timedelta(seconds=seconds + 2), run.deadline)
     session.add(ProviderCall(run_id=run.id, step=step))
+    worker_health.heartbeat(session, settings)
     return time.monotonic() + seconds
 
 
@@ -194,14 +209,15 @@ def execute(engine, job: Claim, model: Model | None, settings: Settings, *, tran
             error = "provider_failure"
         except Exception:
             error = "provider_error"
-        elapsed = int((time.monotonic() - started) * 1000)
+        elapsed = (time.monotonic() - started) * 1000
+        telemetry.model_finished(job.run_id, target.provider, step, round(elapsed, 3), error)
         with fenced(engine, job, settings) as context:
             if context is None:
                 return
             session, run, item, actor = context
             if cutoff is not None:
                 call = session.get_one(ProviderCall, (run.id, step))
-                call.duration_ms = elapsed
+                call.duration_ms = int(elapsed)
                 call.finish_reason = error
                 if isinstance(turn, ModelTurn):
                     call.finish_reason = turn.finish_reason
@@ -225,6 +241,8 @@ def execute(engine, job: Claim, model: Model | None, settings: Settings, *, tran
                     finish(session, run, item, "failed", error="malformed_response")
                     return
                 event = dispatch(session, item, run, actor, previous, turn.calls[0])
+                session.info["tool_summary"] = dict(operation=event.tool, step=step, result=event.outcome,
+                                                    reason=event.reason, duration_ms=event.duration_ms)
                 if run.decision_reason:
                     finish(session, run, item, "completed", decision="clarify")
                     return
@@ -235,21 +253,26 @@ def execute(engine, job: Claim, model: Model | None, settings: Settings, *, tran
                 # Commit the tool separately, then reconcile on the next iteration or restart.
                 continue
             try:
-                result = Decision.model_validate_json(turn.text, strict=True)
-            except ValidationError:
+                result = Decision.model_validate(parse_model_json(turn.text), strict=True)
+            except ValueError:
                 finish(session, run, item, "failed", error="malformed_response")
                 return
             if not previous:
                 finish(session, run, item, "failed", error="missing_evidence")
             else:
                 reason = reconcile_evidence(session, item, run, actor, previous)
+                if reason is None and result.decision == "no_refund":
+                    # A provider's negative cannot close a case with ambiguous or contrary evidence.
+                    # Escalate without inventing a proposal or dispatching another model call.
+                    assessment = assess_payments(previous.evidence or [])
+                    reason = "possible_duplicate" if assessment.candidate else assessment.reason
                 run.decision_reason = reason or result.reason
                 finish(session, run, item, "completed", decision="clarify" if reason else result.decision)
             return
 
 
-def work_once(engine, settings, model=None, *, transport=None) -> bool:
-    job = claim(engine)
+def work_once(engine, settings, model=None, *, transport=None, report_poll=False) -> bool:
+    job = claim(engine, poll_settings=settings if report_poll else None)
     if job is None:
         return False
     try:
@@ -259,23 +282,30 @@ def work_once(engine, settings, model=None, *, transport=None) -> bool:
             raise
         # The failed transaction rolled back. Keep its lease as a short
         # backoff so the next claim can process another case.
-        logging.info("Database wait budget exceeded for run %s", job.run_id)
+        telemetry.emit("worker", run_id=job.run_id, result="retry", reason="database_wait")
     except LostLease:
-        logging.info("Lease lost for run %s", job.run_id)
+        telemetry.emit("worker", run_id=job.run_id, result="abandoned", reason="lease_lost")
     return True
 
 
 def main():
+    telemetry.configure()
     settings = load_settings()
     settings.require_runtime_ready()
     engine = create_database_engine(settings.database_url.reveal())
+    next_poll = 0.0
     try:
         while True:
             try:
-                if not work_once(engine, settings):
+                now = time.monotonic()
+                report = now >= next_poll
+                busy = work_once(engine, settings, report_poll=report)
+                if report:
+                    next_poll = now + worker_health.POLL_SECONDS
+                if not busy:
                     time.sleep(1)
             except SQLAlchemyError:
-                logging.error("Database operation failed. Retrying after delay.")
+                telemetry.emit("worker", result="retry", reason="database_unavailable")
                 time.sleep(5)
     finally:
         engine.dispose()

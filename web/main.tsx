@@ -12,15 +12,22 @@ import {
   TriangleAlert,
   ChevronRight,
   Box,
-  Copy,
   ArrowLeft,
-  Check,
-  FolderOpen,
   Clock3,
   CircleUserRound,
+  CircleCheck,
+  CreditCard,
+  MessageSquareText,
+  ReceiptText,
+  ScanSearch,
+  Workflow,
+  X,
 } from "lucide-react";
 import "@fontsource-variable/inter/index.css";
 import "./style.css";
+import "./workflow.css";
+import { Badge, Empty, Modal, date, short, words, proposalMoney, queueQuery } from "./display";
+import { Decisions, Evidence } from "./review";
 import { Evaluations, type Catalog } from "./evaluations";
 import {
   identity,
@@ -32,7 +39,6 @@ import {
   User,
   Case,
   Proposal,
-  ReviewAction,
   Detail,
   Run,
   Entry,
@@ -49,24 +55,8 @@ const nav = [
   ["activity", "Activity", History],
   ["evaluations", "Evaluations", ChartColumn],
 ] as const;
-const short = (id: string) => id.slice(0, 8).toUpperCase();
-const words = (s: string) =>
-  s.replaceAll("_", " ").replace(/^./, (x) => x.toUpperCase());
-const date = (s: string) =>
-  new Date(s).toLocaleString("en-CA", {
-    dateStyle: "medium",
-    timeStyle: "medium",
-  });
-const money = (p: Pick<Payment, "currency" | "amount_cents">) =>
-  p.currency + " " + (p.amount_cents / 100).toFixed(2);
-const proposalMoney = (p: Proposal) =>
-  p.status !== "approved"
-    ? money(p)
-    : p.refund
-      ? money(p.refund)
-      : "Receipt unavailable";
-function age(s: string) {
-  const min = Math.floor((Date.now() - Date.parse(s)) / 60000);
+function age(s: string, now: number) {
+  const min = Math.floor((now - Date.parse(s)) / 60000);
   return min < 1
     ? "Just now"
     : min < 60
@@ -75,85 +65,18 @@ function age(s: string) {
         ? Math.floor(min / 60) + "h"
         : Math.floor(min / 1440) + "d";
 }
-function Badge({ state }: { state: string }) {
-  return <span className={"badge " + state}>{words(state)}</span>;
-}
-function Empty({ title, hint }: { title: string; hint: string }) {
-  return (
-    <div className="empty">
-      <div className="art">
-        <FolderOpen size={36} />
-      </div>
-      <h2>{title}</h2>
-      <p>{hint}</p>
-    </div>
-  );
-}
-function Reference({ value }: { value: string }) {
-  const [full, toggle] = useState(false),
-    [copied, mark] = useState(false);
-  return (
-    <span className="ref">
-      <button title="Expand reference" onClick={() => toggle(!full)}>
-        {full ? value : short(value)}
-      </button>
-      <button
-        title="Copy reference"
-        onClick={async () => {
-          try {
-            await navigator.clipboard.writeText(value);
-            mark(true);
-            setTimeout(() => mark(false), 1500);
-          } catch {
-            toggle(true);
-          }
-        }}
-      >
-        {copied ? <Check /> : <Copy />}
-      </button>
-    </span>
-  );
-}
-function Modal({
-  close,
-  children,
-}: {
-  close: () => void;
-  children: React.ReactNode;
-}) {
-  const ref = useRef<HTMLDialogElement>(null);
-  useLayoutEffect(() => {
-    const d = ref.current!;
-    const opener = document.activeElement;
-    d.showModal();
-    d.querySelector("textarea")?.focus();
-    return () => {
-      d.close();
-      if (opener instanceof HTMLElement && opener.isConnected) opener.focus();
-    };
-  }, []);
-  return (
-    <dialog
-      ref={ref}
-      aria-labelledby="question"
-      onCancel={(e) => {
-        e.preventDefault();
-        close();
-      }}
-    >
-      {children}
-    </dialog>
-  );
-}
-function Create({ close }: { close: () => void }) {
+const sampleRequest = "I see two CAD 29.00 charges for the same invoice.";
+
+function Create({ close, sample }: { close: () => void; sample: boolean }) {
   const [busy, set] = useState(false),
     [error, fail] = useState("");
+  const [text, edit] = useState(sample && demo ? sampleRequest : "");
   return (
     <Modal close={() => !busy && close()}>
       <form
         onSubmit={async (e) => {
           e.preventDefault();
-          if (busy) return;
+          if (busy || !text.trim()) return;
           set(true);
           try {
             const result = await request<{ id: string }>(
@@ -167,7 +90,7 @@ function Create({ close }: { close: () => void }) {
           }
         }}
       >
-        <h2 id="question">New case</h2>
+        <h2 className="iconTitle" id="question"><MessageSquareText />New case</h2>
         <p>Only enter synthetic customer information.</p>
         <label>
           Customer ID
@@ -183,17 +106,27 @@ function Create({ close }: { close: () => void }) {
           <textarea
             required
             name="request"
+            value={text}
+            onChange={(event) => edit(event.target.value)}
             maxLength={500}
             placeholder="Describe the reported charges…"
           />
         </label>
+        <div className="between">
+          {demo && !text && (
+            <button className="linkButton" type="button" onClick={() => edit(sampleRequest)}>
+              Use sample request
+            </button>
+          )}
+          <small>{text.length} / 500</small>
+        </div>
         {error && <p role="alert">{error}</p>}
         <footer>
           <button disabled={busy} type="button" onClick={close}>
             Cancel
           </button>
-          <button className="primary" disabled={busy}>
-            Create case
+          <button className="primary" disabled={busy || !text.trim()}>
+            {busy ? "Creating…" : "Create case"}
           </button>
         </footer>
       </form>
@@ -201,10 +134,6 @@ function Create({ close }: { close: () => void }) {
   );
 }
 type Context = { user: User; refresh: (notice?: string) => void };
-function queueQuery() {
-  const search = location.hash.split("?")[1];
-  return search ? "?" + search : "";
-}
 
 function Queue({
   user,
@@ -215,13 +144,21 @@ function Queue({
   rows: Case[];
   activity: boolean;
 }) {
-  const [creating, create] = useState(false);
+  const [creating, create] = useState<"new" | "sample">();
+  const [now, tick] = useState(Date.now);
+  useEffect(() => {
+    const timer = window.setInterval(() => tick(Date.now()), 60000);
+    return () => clearInterval(timer);
+  }, []);
   const query = new URLSearchParams(location.hash.split("?")[1]);
   const filter = query.get("state") || "",
     search = query.get("q") || "";
+  const needle = search.trim().toLowerCase();
+  const sample = !rows.length && !activity && user.role === "analyst" && demo;
   const cards = [
     ["open", "Open cases", Inbox],
     ["awaiting_review", "Awaiting review", Clock3],
+    ["resolved", "Resolved", CircleCheck],
     ["failed", "Unsuccessful runs", TriangleAlert],
   ] as const;
   function match(c: Case, k: string) {
@@ -234,23 +171,24 @@ function Queue({
         : c.state === k)
     );
   }
-  function change(k: string, v: string) {
-    if (v) query.set(k, v);
+  function change(k?: string, v?: string) {
+    if (!k) {
+      query.delete("state");
+      query.delete("q");
+    } else if (v) query.set(k, v);
     else query.delete(k);
     history.replaceState(
       null,
       "",
-      (location.hash.split("?")[0] || "#cases") + "?" + query,
+      (location.hash.split("?")[0] || "#cases") + (query.size ? "?" + query : ""),
     );
     window.dispatchEvent(new Event("hashchange"));
   }
   const results = rows.filter(
     (c) =>
       match(c, filter) &&
-      [c.id, c.customer_alias, c.request]
-        .join(" ")
-        .toLowerCase()
-        .includes(search.toLowerCase()),
+      [c.id, "#" + short(c.id), c.customer_alias, c.request]
+        .some((field) => field.toLowerCase().includes(needle)),
   );
   return (
     <>
@@ -264,7 +202,7 @@ function Queue({
               : "Investigate reported charges and track review decisions."}
           </p>
           {!activity && user.role === "analyst" && (
-            <button className="primary" onClick={() => create(true)}>
+            <button className="primary" onClick={() => create("new")}>
               <Plus />
               New case
             </button>
@@ -296,12 +234,18 @@ function Queue({
           <label className="search">
             <Search />
             <input
+              type="search"
               aria-label="Search cases"
               placeholder="Search cases or customers"
               value={search}
               onChange={(e) => change("q", e.target.value)}
             />
           </label>
+          {(search || filter) && (
+            <button className="linkButton" onClick={() => change()}>
+              <X />Clear filters
+            </button>
+          )}
           <select
             aria-label="Case state"
             value={filter}
@@ -322,14 +266,14 @@ function Queue({
             ))}
           </select>
         </div>
-        <div className="grid labels">
+        {rows.length > 0 && <div className="grid labels">
           <span>Case</span>
           <span>Customer</span>
           <span>Request</span>
           <span>Last action</span>
           <span>State</span>
           <span>Age</span>
-        </div>
+        </div>}
         {results.map((c) => (
           <a
             className="grid row"
@@ -347,10 +291,22 @@ function Queue({
             <span>{c.request}</span>
             <small>{date(c.updated_at)}</small>
             <Badge state={c.state} />
-            <small>{age(c.created_at)}</small>
+            <small>{age(c.created_at, now)}</small>
           </a>
         ))}
-        {!results.length && (
+        {sample ? (
+          <div className="sampleCase">
+            <div className="sampleArt" aria-hidden="true">
+              <CreditCard /><CreditCard />
+            </div>
+            <div>
+              <h2>No cases yet</h2>
+              <p>Try a duplicate charge investigation with this sample request.</p>
+              <blockquote>“{sampleRequest}”</blockquote>
+            </div>
+            <button onClick={() => create("sample")}>Use sample request <ChevronRight /></button>
+          </div>
+        ) : !results.length && (
           <Empty
             title={rows.length ? "No matching cases" : "No cases yet"}
             hint={
@@ -366,245 +322,11 @@ function Queue({
           {results.length} of {rows.length} {rows.length === 1 ? "case" : "cases"}
         </div>
       </section>
-      {creating && <Create close={() => create(false)} />}
+      {creating && <Create sample={creating === "sample"} close={() => create(undefined)} />}
     </>
   );
 }
 
-function Decisions({
-  evidence,
-  ...props
-}: { p: Proposal; evidence?: Payment[] } & Context) {
-  const { p } = props;
-  const missing =
-    p.review_actions?.includes("approve") &&
-    !evidence?.some((pay) => pay.id === p.payment_id);
-  const visible = missing
-    ? {
-        ...p,
-        review_actions: p.review_actions?.filter(
-          (action) => action !== "approve",
-        ),
-      }
-    : p;
-  // Discard any open confirmation when a background refresh changes its target.
-  const key = JSON.stringify([
-    p.id,
-    p.version,
-    p.status,
-    p.evidence_version,
-    p.current_evidence_version,
-    p.payment_id,
-    p.amount_cents,
-    p.currency,
-    p.stale_reason,
-    visible.review_actions,
-  ]);
-  const previous = useRef(key);
-  useLayoutEffect(() => {
-    if (previous.current !== key)
-      document.getElementById("decision-result")?.focus();
-    previous.current = key;
-  }, [key]);
-  return (
-    <>
-      {missing && (
-        <p role="status">
-          Approval unavailable without payment evidence. Ask an analyst to
-          investigate this payment in a case, then reopen the proposal.
-        </p>
-      )}
-      <DecisionPanel key={key} {...props} p={visible} />
-    </>
-  );
-}
-
-function DecisionPanel({ user, p, refresh }: { p: Proposal } & Context) {
-  const [selection, choose] = useState<{
-      action: ReviewAction;
-      target: Proposal;
-    }>(),
-    [busy, set] = useState(false);
-  async function submit(e: React.FormEvent<HTMLFormElement>) {
-    e.preventDefault();
-    if (busy || !selection) return;
-    const { action, target } = selection;
-    const reason = new FormData(e.currentTarget).get("reason");
-    set(true);
-    let message = "";
-    const storage =
-      "approval:" + user.actor_id + ":" + target.id + ":" + target.version;
-    try {
-      const key = sessionStorage.getItem(storage) || crypto.randomUUID();
-      if (action === "approve") sessionStorage.setItem(storage, key);
-      await request(
-        "/proposals/" + target.id + "/" + action,
-        { expected_version: target.version, ...(reason ? { reason } : {}) },
-        action === "approve" ? key : undefined,
-      );
-    } catch (e) {
-      message = (e as Error).message + " Check the current decision below.";
-    } finally {
-      choose(undefined);
-      refresh(message);
-    }
-  }
-  return (
-    <section className="panel">
-      <div className="between">
-        <h2
-          id="decision-result"
-          tabIndex={-1}
-          aria-label={"Proposal " + words(p.status) + " " + proposalMoney(p)}
-        >
-          Proposal
-        </h2>
-        <Badge state={p.status} />
-      </div>
-      <h3>{proposalMoney(p)}</h3>
-      <dl>
-        {p.status === "approved" && (
-          <>
-            <dt>Current payment</dt>
-            <dd>{money(p)}</dd>
-          </>
-        )}
-        <dt>Payment</dt>
-        <dd>
-          <Reference value={p.payment_id} />
-        </dd>
-        {p.invoice_id && (
-          <>
-            <dt>Invoice</dt>
-            <dd>
-              <Reference value={p.invoice_id} />
-            </dd>
-          </>
-        )}
-        <dt>Initiated by</dt>
-        <dd>{p.created_by || "Unknown"}</dd>
-        <dt>Version</dt>
-        <dd>{p.version}</dd>
-        {p.invoice_id && (
-          <>
-            <dt>Evidence</dt>
-            <dd>
-              {p.evidence_version ? (
-                <Reference value={p.evidence_version} />
-              ) : (
-                "Unavailable"
-              )}
-            </dd>
-          </>
-        )}
-        {p.case_ids?.map((id) => (
-          <React.Fragment key={id}>
-            <dt>Case</dt>
-            <dd>
-              {location.hash.split("?")[0].endsWith("/" + id) ? (
-                <span>#{short(id)} (current case)</span>
-              ) : (
-                <a
-                  href={
-                    /^(#cases|#activity)\//.test(location.hash)
-                      ? location.hash.split("/")[0] + "/" + id + queueQuery()
-                      : "#cases/" + id
-                  }
-                >
-                  #{short(id)}
-                </a>
-              )}
-            </dd>
-          </React.Fragment>
-        ))}
-        {p.decided_by && (
-          <>
-            <dt>Reviewed by</dt>
-            <dd>{p.decided_by}</dd>
-          </>
-        )}
-        {p.decision_reason && (
-          <>
-            <dt>Reason</dt>
-            <dd>{words(p.decision_reason)}</dd>
-          </>
-        )}
-      </dl>
-      {p.refund && (
-        <div className="receipt">
-          Simulated refund receipt
-          <br />
-          <strong>{money(p.refund)}</strong> <Reference value={p.refund.id} />
-        </div>
-      )}
-      {p.stale_reason && (
-        <p role="status">Approval blocked: {words(p.stale_reason)}.</p>
-      )}
-      {p.status === "pending" &&
-        (!p.review_actions?.length ? (
-          <p>A separate reviewer must decide.</p>
-        ) : (
-          <div className="actions">
-            {p.review_actions.map((a) => (
-              <button
-                key={a}
-                disabled={busy}
-                className={a === "approve" ? "primary" : ""}
-                onClick={() => choose({ action: a, target: { ...p } })}
-              >
-                {words(a)}
-              </button>
-            ))}
-          </div>
-        ))}
-      {selection && (
-        <Modal close={() => !busy && choose(undefined)}>
-          <form onSubmit={submit}>
-            <h2 id="question">
-              {selection.action === "approve"
-                ? "Approve simulated refund of " + money(selection.target) + "?"
-                : words(selection.action) + " proposal?"}
-            </h2>
-            <p>Payment {selection.target.payment_id}</p>
-            {selection.action === "reject" && (
-              <label>
-                Reason
-                <select name="reason" required defaultValue="">
-                  <option value="">Choose a reason</option>
-                  {[
-                    "not_a_duplicate",
-                    "insufficient_evidence",
-                    "customer_withdrew",
-                    "other",
-                  ].map((r) => (
-                    <option key={r} value={r}>
-                      {words(r)}
-                    </option>
-                  ))}
-                </select>
-              </label>
-            )}
-            {selection.action === "invalidate" && (
-              <p>Only stale proposals can be invalidated.</p>
-            )}
-            <footer>
-              <button
-                type="button"
-                disabled={busy}
-                onClick={() => choose(undefined)}
-              >
-                Cancel
-              </button>
-              <button disabled={busy} className="primary">
-                Confirm {selection.action}
-              </button>
-            </footer>
-          </form>
-        </Modal>
-      )}
-    </section>
-  );
-}
 
 type Data = {
   catalog?: Catalog;
@@ -645,7 +367,7 @@ async function load(
       let evidenceError: string | undefined;
       if (
         linked &&
-        user.role === "reviewer" &&
+        (user.role === "reviewer" || user.role === "analyst") &&
         proposal.status === "pending"
       ) {
         try {
@@ -726,53 +448,6 @@ async function load(
   ]);
   return { item, run, proposal, events };
 }
-function Comparison({ payments, p }: { payments: Payment[]; p?: Proposal }) {
-  const captures = payments.filter((p) => p.status === "captured");
-  if (captures.length < 2) return null;
-  const groups = new Map<string, Payment[]>();
-  for (const payment of captures) {
-    const key = payment.currency + payment.amount_cents;
-    const group = groups.get(key) ?? [];
-    group.push(payment);
-    groups.set(key, group);
-  }
-  return (
-    <>
-      {new Set(captures.map((x) => x.currency)).size > 1 && (
-        <p>Different currencies · compare captures separately</p>
-      )}
-      {p?.invoice_id && (
-        <p>
-          Target invoice #{short(p.invoice_id)} ·{" "}
-          {
-            captures.filter(
-              (x) =>
-                x.invoice_id === p.invoice_id &&
-                x.currency === p.currency &&
-                x.amount_cents === p.amount_cents,
-            ).length
-          }{" "}
-          matching captures of {money(p)}
-        </p>
-      )}
-      {Array.from(groups, ([key, group]) => {
-        if (group.length < 2) return null;
-        const invoices = new Set(group.map((p) => p.invoice_id)).size;
-        const methods = new Set(group.map((p) => p.method_group)).size;
-        return (
-          <p key={key} className="comparison">
-            {group.length} captures of {money(group[0])} ·{" "}
-            {invoices === 1 ? "Same invoice" : invoices + " different invoices"}{" "}
-            ·{" "}
-            {methods === 1
-              ? "Same payment method"
-              : methods + " different payment methods"}
-          </p>
-        );
-      })}
-    </>
-  );
-}
 
 const providerHelp: Record<string, string> = {
   provider_budget_exhausted:
@@ -791,6 +466,16 @@ const providerHelp: Record<string, string> = {
     "The provider did not respond in time. Check the service before retrying.",
   provider_truncated:
     "The model reached its output limit. No decision was confirmed.",
+};
+
+const evidenceHelp: Record<string, string> = {
+  possible_duplicate: "The model returned no refund, but the evidence contains a possible duplicate. Review the captures and investigate again.",
+  multiple_candidates: "More than one invoice has a possible duplicate. An analyst needs to identify the disputed charge.",
+  multiple_captures: "This invoice has more than two successful captures. Check all payments before choosing a target.",
+  missing_evidence: "The payment list could not establish an outcome. Check the customer and source records.",
+  capture_order_unknown: "The capture times do not establish which payment came first.",
+  evidence_changed: "The payment records changed during this run. Start a fresh investigation.",
+  original_already_refunded: "The other capture on the same invoice already has a refund.",
 };
 
 function RunSource({ run }: { run: Run }) {
@@ -932,12 +617,12 @@ function Workspace({ data, user, refresh }: { data: Data } & Context) {
       <div className="workspace">
         <div className="stack">
           <section className="panel request">
-            <h2>Customer request</h2>
+            <h2 className="iconTitle"><MessageSquareText />Customer request</h2>
             <p>{c.request}</p>
           </section>
           <Evidence c={c} p={p} />
           <section className="panel timeline">
-            <h2>Activity</h2>
+            <h2 className="iconTitle"><History />Activity</h2>
             {events?.map((e) => (
               <div key={e.id} className="event">
                 <b>{words(e.action)}</b> · {words(e.outcome)}
@@ -954,23 +639,38 @@ function Workspace({ data, user, refresh }: { data: Data } & Context) {
         <div className="stack">
           <section className="panel investigation">
             <div className="between">
-              <h2>Investigation</h2>
+              <h2 className="iconTitle"><ScanSearch />Investigation</h2>
               {run && <Badge state={run.state} />}
             </div>
             {run && <RunSource run={run} />}
-            {run?.events.map((event, i) => (
-              <div key={i} className="event">
-                {words(event.tool)} · {words(event.outcome)} ·{" "}
-                {event.duration_ms} ms
-                {event.reason && <p>{words(event.reason)}</p>}
-              </div>
-            ))}
-            <h3>
+            {!!run?.events.length && (
+              <ol className="trace" aria-label="Investigation steps">
+                {run.events.map((event) => (
+                  <li key={event.step}>
+                    <span className="step">{event.step}</span>
+                    <div>
+                      <b>{words(event.tool)}</b>
+                      <small>{words(event.outcome)}{event.reason && " · " + words(event.reason)}</small>
+                    </div>
+                    <small>{event.duration_ms} ms</small>
+                  </li>
+                ))}
+              </ol>
+            )}
+            <h3 aria-live="polite">
               {run
                 ? words(run.error_code || run.decision || run.state)
                 : "Ready to investigate"}
             </h3>
             {reason && <p>{words(reason)}</p>}
+            {reason && evidenceHelp[reason] && <p>{evidenceHelp[reason]}</p>}
+            {run?.state === "queued" && <p>Waiting for the investigation worker.</p>}
+            {run?.state === "running" && (
+              <p className="runningHint"><Workflow />{run.events.length ? "Checking payment evidence…" : "Retrieving payments…"}</p>
+            )}
+            {run?.decision === "no_refund" && (
+              <p>No proposal was created. Compare invoice IDs and prior refunds in the evidence.</p>
+            )}
             {run?.error_code && providerHelp[run.error_code] && (
               <p>{providerHelp[run.error_code]}</p>
             )}
@@ -1107,12 +807,15 @@ function Screen({
         <>
           <div className="heading feature">
             <div>
-              <span className="eyebrow">Review</span>
+              <span className="eyebrow">{user.role === "auditor" ? "Audit trail" : "Review"}</span>
               <h1>
                 {view === "review" && user.role !== "auditor"
                   ? "Pending review"
                   : "Proposal history"}
               </h1>
+              <p>{view === "review" && user.role !== "auditor"
+                ? "Compare the payment evidence for each open proposal."
+                : "Inspect recorded decisions and original refund receipts."}</p>
               {view === "review" && user.role === "reviewer" && (
                 <a className="historyLink" href="#history">Proposal history <ChevronRight /></a>
               )}
@@ -1121,8 +824,12 @@ function Screen({
           <section>
             {data.proposals.map((p) => (
               <a key={p.id} className="list" href={"#" + view + "/" + p.id}>
-                <b>#{short(p.id)}</b>
-                {proposalMoney(p)}
+                <ReceiptText />
+                <div>
+                  <b>Proposal #{short(p.id)}</b>
+                  <small>Payment #{short(p.payment_id)}{p.decided_at && " · " + date(p.decided_at)}</small>
+                </div>
+                <strong>{proposalMoney(p)}</strong>
                 <Badge state={p.status} />
                 <ChevronRight />
               </a>
@@ -1142,33 +849,41 @@ function Screen({
             <ArrowLeft />
             Proposals
           </a>
-          {data.proposal.status === "pending" ? (
-            <>
-              {data.evidenceError && (
-                <>
-                  <p role="alert">Evidence unavailable. {data.evidenceError}</p>
-                  <button onClick={() => refresh()}>Retry evidence</button>
-                </>
-              )}
-              {data.evidence?.length ? (
-                <Evidence c={{ evidence: data.evidence }} p={data.proposal} />
-              ) : (
-                !data.evidenceError && <p>Linked case evidence unavailable.</p>
-              )}
-            </>
-          ) : (
-            <p>
-              Historical decision
-              {data.proposal.refund &&
-                " · receipt values reflect the original refund"}
-            </p>
-          )}
-          <Decisions
-            p={data.proposal}
-            evidence={data.evidence}
-            user={user}
-            refresh={refresh}
-          />
+          <div className="heading reviewHeading">
+            <div>
+              <span className="eyebrow">{data.proposal.status === "pending" ? "Payment review" : "Decision record"}</span>
+              <h1>Proposal #{short(data.proposal.id)}</h1>
+            </div>
+          </div>
+          <div className={data.proposal.status === "pending" ? "reviewLayout" : "historyLayout"}>
+            {data.proposal.status === "pending" ? (
+              <div>
+                {data.evidenceError && (
+                  <>
+                    <p role="alert">Evidence unavailable. {data.evidenceError}</p>
+                    <button onClick={() => refresh()}>Retry evidence</button>
+                  </>
+                )}
+                {data.evidence?.length ? (
+                  <Evidence c={{ evidence: data.evidence }} p={data.proposal} />
+                ) : (
+                  !data.evidenceError && <p>Linked case evidence unavailable.</p>
+                )}
+              </div>
+            ) : (
+              <p>
+                Historical decision
+                {data.proposal.refund &&
+                  " · receipt values reflect the original refund"}
+              </p>
+            )}
+            <Decisions
+              p={data.proposal}
+              evidence={data.evidence}
+              user={user}
+              refresh={refresh}
+            />
+          </div>
         </>
       )}
       {data.catalog && <Evaluations catalog={data.catalog} />}
@@ -1241,7 +956,7 @@ function App() {
         };
         if (withinPairs(event.oldURL) && withinPairs(event.newURL)) return;
       }
-      scrollTo(0, 0);
+      if (event instanceof HashChangeEvent) scrollTo(0, 0);
     };
     const expired = (event: Event) => {
       epoch.current++;
@@ -1369,8 +1084,8 @@ function App() {
     );
   const [page, id] = hash.slice(1).split("?")[0].split("/");
   const view =
-    user.role === "auditor" && (!page || page === "cases")
-      ? "activity"
+    user.role === "auditor" && page !== "evaluations"
+      ? "history"
       : page || "cases";
   return (
     <div className="shell">
@@ -1383,7 +1098,7 @@ function App() {
         </div>
         <nav aria-label="Main">
           {nav
-            .filter(([key]) => user.role !== "auditor" || key !== "cases")
+            .filter(([key]) => user.role !== "auditor" || key === "review" || key === "evaluations")
             .map(([key, title, Icon]) => (
               <a
                 key={key}
@@ -1391,7 +1106,7 @@ function App() {
                 href={"#" + key}
               >
                 <Icon />
-                {title}
+                {user.role === "auditor" && key === "review" ? "History" : title}
               </a>
             ))}
         </nav>
@@ -1476,69 +1191,5 @@ function SharedLogin() {
       </label>
       <button className="primary">Sign in</button>
     </form>
-  );
-}
-
-function Evidence({
-  c,
-  p,
-}: {
-  c: { evidence: Payment[]; blocking_proposal_id?: string | null };
-  p?: Proposal;
-}) {
-  return (
-    <section className="panel evidence">
-      <h2>Payment evidence · {c.evidence.length}</h2>
-      {c.evidence.length === 0 && (
-        <p>Payment records appear when the investigation retrieves them.</p>
-      )}
-      <Comparison payments={c.evidence} p={p} />
-      {c.evidence.map((pay) => (
-        <article
-          key={pay.id}
-          className={pay.id === p?.payment_id ? "target" : ""}
-        >
-          <div className="between">
-            <b>{money(pay)}</b>
-            <Badge state={pay.refunded ? "refunded" : pay.status} />
-          </div>
-          {pay.id === p?.payment_id && (
-            <strong>
-              {c.blocking_proposal_id === p.id
-                ? "Blocking proposal"
-                : "Proposal target"}
-            </strong>
-          )}
-          {p?.invoice_id === pay.invoice_id && (
-            <small>{pay.id === p?.payment_id && " · "}Target invoice</small>
-          )}
-          <dl>
-            <dt>Payment</dt>
-            <dd>
-              <Reference value={pay.id} />
-            </dd>
-            <dt>Invoice</dt>
-            <dd>
-              <Reference value={pay.invoice_id} />
-            </dd>
-            <dt>Invoice total</dt>
-            <dd>
-              {pay.invoice_amount_cents != null && pay.invoice_currency
-                ? money({
-                    amount_cents: pay.invoice_amount_cents,
-                    currency: pay.invoice_currency,
-                  })
-                : "Not recorded"}
-            </dd>
-            <dt>Payment method</dt>
-            <dd>Group {pay.method_group + 1}</dd>
-            <dt>Captured</dt>
-            <dd>{date(pay.captured_at)}</dd>
-            <dt>Prior refund</dt>
-            <dd>{pay.refunded ? "Yes" : "No"}</dd>
-          </dl>
-        </article>
-      ))}
-    </section>
   );
 }

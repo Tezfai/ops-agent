@@ -9,13 +9,143 @@ Status labels: **verified** (tested in this checkout), **partial**, **missing**,
 
 ## Working agreement
 
-- Branch `main`, up to date with `origin/main`, clean tree at audit time.
-  Historical audit HEAD `2a29f81`; the guide's last reported push `e63f785` is HEAD~1.
+- The original clean audit was on `main` at `2a29f81`. Use the latest
+  checkpoint and local Git status for the current review base.
 - The owner stages, commits and pushes. No Git writes by the agent.
 - One feature at a time; stop after each feature for an explicit "continue".
 - `.env` is never read, printed or edited by the agent.
 
-## Resume checkpoint (2026-12-20, Feature 8 evaluations and glass console)
+## Resume checkpoint (2026-12-22, post-handoff review)
+
+**Local hardening verified on Windows. Stop for owner review.** Feature 10
+(guide M9) is the last planned feature. At handoff `main` and the local
+`origin/main` reference both point to `6992ca4` (Feature 8). Feature 9
+was already unstaged when Feature 10 began. Review both and the subsequent
+hardening together, including untracked files. The local tree has 34
+modified and 33 untracked paths. No staging, commits, pushes,
+live inference or deployment.
+
+**Hold shared release.** The [hardening pass](#production-hardening-2026-12-22)
+addresses the three local findings from the [baseline](#production-readiness-review-2026-12-22).
+Review the [ingress, grants and monitor](operations.md#production-hardening-on-2026-12-22)
+before any staging authorization. No shared service or saved database changed.
+
+### First action
+
+From the initialized project root with Docker Desktop running, run
+`./scripts/dev.ps1 demo`. Wait for the printed URL, open
+[the console](http://127.0.0.1:8000/console/) in a fresh tab and follow
+the [three-minute tour](demo.md). Choose **Use sample request** to open
+an editable draft. Ctrl+C discards only that session.
+The [fresh install](../README.md#operator-console) needs no new keys.
+`./scripts/dev.ps1 demo-check` rehearses the tour on a separate empty
+database in Edge. Use the [persistent setup](../README.md#local-postgresql-recommended-no-accounts-needed)
+only when you need to keep data.
+
+### What to review
+
+- **Investigation and approval.** The [architecture](architecture.md)
+  maps the two tools, role separation, locks, evidence and receipt.
+  The real API and worker use PostgreSQL at `0008_runtime_health`. The
+  [browser rehearsal](../web/demo-check.mjs) uses the four-payment seed.
+  Two contexts represent the analyst and reviewer. Confirming the later
+  capture produces the sole simulated refund. The second case lists the
+  prior refund and unrelated invoices and creates no new proposal.
+- **December 22 review.** Check the [paired comparison](images/pending-review.jpg)
+  and [original receipt](images/approved-receipt.jpg). Eligibility checks
+  refunds on both captures. A model can no longer silently dismiss a
+  clear duplicate. The [review log](#post-handoff-review-2026-12-22)
+  records the new regression tests and local connection safeguards.
+- **Operational evidence.** The [runbook](operations.md) covers temporary
+  databases, structured logs, latency, packaging, recovery and deployment
+  conditions. The [operator guide](investigations.md) and [API reference](api.md)
+  distinguish case-linked reviews from direct proposals.
+- **Model evidence.** The [evaluation report](evaluation.md) explains
+  why the adapter remains experimental. The [experiment reference](experiments.md)
+  keeps historical CLI and training procedures outside the demo. No saved
+  reports, data exports or model weights were changed.
+- **Owner decisions.** No additional integration is required. Review
+  [costs, opt-ins and disable steps](owner-setup.md) before considering any
+  external service. First review the fresh demo and working-tree changes.
+  If published later, check the hosted workflow before reporting CI success.
+
+### Verification and limits
+
+The [current verification log](#production-hardening-2026-12-22) records
+309 backend tests with zero skips, six scenarios, 26 Playwright checks,
+four rehearsal checks, four recovery drills and two shared-mode checks.
+Local Docker, PostgreSQL, FastAPI, the worker,
+TypeScript, Vite and Edge were exercised. Identity-provider and inference
+contracts used fixtures. The current run did not log in to an identity
+provider, request inference, train, evaluate reserved families or provision
+a service. No real payment integration exists.
+
+**Still unverified** are hosted Actions, native Linux host setup, live
+OIDC and model compatibility, and staging deployment and recovery. This
+checkout has no staging or production readiness claim. The earlier
+Windows port restriction for the saved demo remains a separate issue.
+Temporary runs use dynamic database ports. Persistent startup on the
+alternate port was not retested. Remaining historical API and test
+matrix gaps are marked in the [capability map](#2-capability-map-against-the-guide).
+Before any [shared trial](owner-setup.md), review the ingress trust
+boundary, both [service accounts](operations.md#migrate-and-verify-two-service-accounts)
+and [worker alert delivery](operations.md#monitor-the-worker-separately).
+
+### Suggested owner commit boundaries
+
+1. Feature 9 operational events, SQL and event summaries, settings
+   isolation, Ruff, tests and disposable database runner.
+2. Feature 9 Docker package, recovery, workflow and runbook. Keep
+   verification commands with the files they invoke.
+3. Feature 10 launcher, browser rehearsal, workflow step, documentation
+   and screenshots.
+4. Final scan corrections, context guard and fixture, type checks and
+   final checkpoint. Keep the metrics regression with its query change.
+   Review overlapping hunks in
+   `scripts/dev.ps1`, `.github/workflows/backend.yml` and the Markdown
+   files. Keep the ignored journal out of Git.
+5. December 22 policy, provider and environment safeguards with their
+   tests. Keep the console extraction, Docker file allowlist, Playwright
+   coverage and updated images together. See the [review log](#post-handoff-review-2026-12-22).
+6. Production hardening with migration 0008, the grant generator, proxy
+   configuration, health queries, monitor, recovery and shared probes,
+   regression tests and runbook. Do not omit the new untracked files.
+
+These are suggestions for the owner. The following checkpoints and
+feature log are historical. Their old next steps do not authorize work.
+
+### Historical Feature 9 checkpoint (2026-12-21, operations and recovery)
+
+**Stop for owner review before Feature 10.** Local base `6992ca4` on
+`main` contains Feature 8. Include new files when reviewing this unstaged
+batch, particularly the Dockerfile, build allowlist, operations module,
+temporary database runner, drill and probe, tests and
+[operations runbook](operations.md). The owner controls all Git writes.
+
+- The image includes the console and three portable reports. Default
+  startup requires shared identity configuration. Only the isolated
+  drill overrides the image to use synthetic local personas and mock
+  inference. Schema head remains `0007_run_providers`.
+- From the project root with local Docker and the test dependencies,
+  run `./scripts/dev.ps1 verify`, `./scripts/dev.ps1 browser` and
+  `./scripts/dev.ps1 recovery`. Refresh the test extras for Ruff and run
+  `npm.cmd --prefix web ci` on a fresh checkout. See
+  [prerequisites and Linux commands](operations.md#run-the-gates).
+- Verified locally with 261 backend tests, six scenarios, 26 Edge checks,
+  three optional utility tests, and all four recovery drills. A lost
+  response and a fresh restore both preserved the sole simulated refund.
+  See the [measurements](operations.md#local-results-on-2026-12-21).
+- Windows denied the persistent demo port 55432. Verification now uses
+  disposable containers and dynamic ports. For the separate demo, set
+  `$env:OPS_AGENT_PG_PORT = '15432'` in each terminal if free. The port
+  accepted a loopback bind. The existing demo was left stopped and its
+  startup with this override was not exercised.
+- Hosted Actions, native Linux host setup, live OIDC, live providers and
+  shared recovery remain unverified. No deployment, training, paid
+  inference, holdout access or schema changes. Review this batch, then
+  await explicit authorization for Feature 10 (M9, final handoff).
+
+### Historical Feature 8 checkpoint (2026-12-20, evaluations and glass console)
 
 **Stop for owner review before Feature 9.** Base `10826af` on main
 includes Feature 7. The owner controls all Git writes. Review new files
@@ -251,7 +381,7 @@ What exists now that Feature 4 builds on:
   `.gitattributes` rule, to be done with Feature 8.
 - `.gitignore`: add `node_modules/` when `web/` is created (Feature 6).
 
-### Exact next step to resume
+### Historical next step from the early audit
 
 1. Start Docker Desktop; run `.\scripts\dev.ps1 test -PytestArgs tests\test_integration.py`
    and confirm 43 passed (baseline after the owner's commits).
@@ -272,7 +402,8 @@ step; if Feature 4 is complete, report and wait.
 ## 1. Current flow (as implemented)
 
 The [durable API and worker](investigations.md) use cases, run attempts,
-a two-tool gateway and human review. See the [architecture diagram](../README.md).
+a two-tool gateway and human review. See the [architecture diagram](../README.md#architecture)
+and [implemented boundaries](architecture.md).
 The separate CLI compatibility flow remains available below.
 
 ```text
@@ -325,7 +456,7 @@ together. Neither agent has an approval tool (`agent.py` TOOLS;
 | Several pending proposals for one payment | **Allowed**; only one can be approved (superseded by Feature 3 / D2) | `test_distinct_proposals_and_concurrent_approval` (pre-Feature 3) |
 | Three or more captures on one invoice | Every later capture is individually eligible (superseded by Feature 3 / D1) | `main.py:93` (pre-Feature 3) |
 
-### Policy table after Feature 3 (`ops_agent/policy.py`, `POLICY_VERSION = duplicate-capture-v2`)
+### Current policy table (`ops_agent/policy.py`, `POLICY_VERSION = duplicate-capture-v3`)
 
 | Evidence | Behavior | Reason code | Test |
 |---|---|---|---|
@@ -334,7 +465,8 @@ together. Neither agent has an approval tool (`agent.py` TOOLS;
 | Payment amount/currency differs from invoice | 409 | `payment_does_not_match_invoice` | `test_different_payment_data_is_ineligible` |
 | Failed attempt | 409; does not count as a capture | `payment_not_captured` | `test_failed_attempt_does_not_count_as_a_third_capture` |
 | Three or more successful captures on the invoice (D1) | 409, no proposal, manual review | `manual_review_multiple_captures` | `test_three_successful_captures_require_manual_review` |
-| Already refunded | 409 | `payment_already_refunded` | `test_approval_replay_survives_later_evidence_changes` |
+| Target already refunded on a new request | 409 | `payment_already_refunded` | `test_approval_replay_survives_later_evidence_changes` |
+| Earlier matching capture already refunded after a correction | 409, no additional refund | `original_already_refunded` | `test_corrected_capture_order_cannot_refund_both_payments`, `test_legacy_pending_cannot_refund_both_captures_after_reordering` |
 | Other customer | 404, indistinguishable from missing | `not_found` | `test_other_customer_is_not_visible_or_mutable` |
 | Existing pending proposal whose evidence changed (or has no fingerprint) | 409, not reused, nothing inserted; response names the proposal and `stale_reason` | `existing_proposal_stale` | `test_approval_refused_when_evidence_changes_but_stays_eligible`, `test_stale_proposal_recovery_through_invalidation` |
 | Approval after evidence changed and now ineligible | 409, no refund, proposal stays pending | policy reason (e.g. `manual_review_multiple_captures`) | `test_approval_refused_when_third_capture_appears_after_proposal` |
@@ -345,17 +477,17 @@ together. Neither agent has an approval tool (`agent.py` TOOLS;
 
 | Guide area | Status | Evidence / gap |
 |---|---|---|
-| §3 Backend: FastAPI + PostgreSQL + Alembic + seed | verified | Local setup through 0006 and prior repeat seed; original baseline below is historical. |
-| §3 Hosted / Ollama results, dataset v1.1, QLoRA pilot | preserved | Files present; hashes below. Reports not re-run. |
+| §3 Backend: FastAPI + PostgreSQL + Alembic + seed | verified | Fresh migration to 0008, repeated seed and restore. Downgrade to 0007 and upgrade preserve the original receipt. |
+| §3 Hosted / Ollama results, dataset v1.1, QLoRA pilot | partial | Ollama reports and sanitized validation archive verified. Original hosted report unavailable. No new scores. |
 | §4 Modular layout (api/domain/services) | partial | `main.py`, `actors.py`, `oidc.py`, `policy.py`, `review.py`; case and run service in `investigations.py`, worker in `worker.py`. |
 | §4 Durable runs + worker process | verified locally | PostgreSQL leases and crash recovery in `test_run_crash_after_proposal_commit`. |
 | §5 Typed settings loader | verified | API and worker share provider settings, model validation and budget limits. The hosted CLI and smoke check require explicit opt-in. |
 | §5 Doctor command | verified | `scripts/dev.ps1 doctor` checked loopback DB and migration head without inference. |
 | §5 Local PostgreSQL / separate test DB | verified | Feature 2: `compose.yaml`, `scripts/dev.ps1`, `ops_agent` + `ops_agent_test` DBs; fresh setup, repeat seed, tests and restart drill run 2026-12-16. |
-| §3 Backend integration tests (concurrency, replay, rollback) | verified | First run in this checkout: `tests/test_integration.py` 15/15 against local PostgreSQL (Feature 2); 25/25 after Feature 3. |
+| §3 Backend integration tests (concurrency, replay, rollback) | verified locally | PostgreSQL races exercise two reviewers on one proposal and one key across two invoices. The losing transaction leaves no extra refund, receipt or decision event. See the [December 22 review](#post-handoff-review-2026-12-22). |
 | §5 `.env.example` | verified | Includes runtime, test DB, provider and shared identity settings. |
 | §5 Mock provider for app runtime | verified locally | `gateway.ScriptedModel` in worker plus separate scenario CLI. |
-| §6 Domain policy module | verified | `ops_agent/policy.py` (Feature 3), used by proposal creation and approval. |
+| §6 Domain policy module | verified | `ops_agent/policy.py` checks both captures on creation and approval. Policy v3 keeps v2 payment fingerprints compatible. |
 | §6 Case / run / tool-event / audit / idempotency tables | verified locally | Migration 0003 adds audit and idempotency. Migration 0005 adds cases, runs and tool events. Migration 0006 protects proposal links and tool history. Migration 0007 pins run targets and protects provider reservations and outcomes. |
 | §6 Proposal states | verified | `pending` → `approved` / `rejected` / `invalidated`, with `version`, `decision_reason`, `decided_by`, `decided_at` (Feature 3b). No `expired` state yet (no expiry policy defined). |
 | §6 One pending proposal per payment | verified | Partial unique index `uq_refund_proposals_one_pending` (migration 0002); reuse returns 200 `reused: true` (Feature 3). |
@@ -367,11 +499,11 @@ together. Neither agent has an approval tool (`agent.py` TOOLS;
 | §8 Loopback-only local endpoint | verified locally | Validated HTTP loopback address, no environment proxy or redirect. One local turn in flight per database. |
 | §8 Hosted calls explicitly enabled | verified with fakes | `ALLOW_HOSTED_CALLS` and key required. Durable OpenAI runs also require selection, demo scope and shared reservation budget. |
 | §9 Operator console (web/) | verified locally | Core paths, 6a, 6b, L2, provider controls and evaluation catalog checked in Edge. Hosted CI remains open. |
-| §10 Identity / roles / OIDC | verified locally | Loopback personas and shared auth code + PKCE tested with fake provider transport. Live provider, TLS and browser not verified. |
+| §10 Identity / roles / OIDC | verified locally | Loopback personas, signed OIDC fixture, PKCE, Edge over local TLS, proxy and service grants. Real issuer, public certificate and ingress unverified. |
 | §11 QLoRA diagnostic command | verified locally | `scripts/diagnose_qlora.py`, saved tokenizer, six policy probes and [report](evaluation.md). Runtime payloads were not recorded. |
 | §12 Test matrix | partial | See Baseline. |
-| §13 dev.ps1, CI, container, recovery drills | partial | Local scripts verified; Backend workflow added locally. Hosted verification, packaging and remaining drills pending. |
-| §15 docs/architecture, operations, owner-setup, evaluation | partial | README architecture, docs/investigations.md, docs/evaluation.md and this log. Final handoff deferred. |
+| §13 dev.ps1, CI, container, recovery drills | verified locally | Ruff, backend, Edge, packaged services, recovery, shared grant checks and worker alarms. Hosted workflow, alert delivery and native Linux setup unverified. |
+| §15 Documentation and repeatable handoff | verified locally | [Architecture](architecture.md), [tour](demo.md), [operations](operations.md), [owner setup](owner-setup.md), [evaluation](evaluation.md), API and this log. Clean Windows install and walkthrough passed. |
 
 ## 3. Held-out boundary and safe test selection
 
@@ -399,14 +531,14 @@ Static import check (import lines only):
 | `scripts/generate_sft_dataset.py`, `scripts/generate_sft_v11.py` | No |
 | `scripts/agent_demo.py`, `scripts/check_model.py` | No |
 | `tests/test_agent.py`, `tests/test_local_model.py`, `tests/test_integration.py`, `tests/test_sft_dataset.py` | No |
-| `tests/test_training_pilot.py` | Imports `training.pilot` (not inspected further; README says the pilot avoids benchmark modules). Needs the training venv. |
+| `tests/test_training_pilot.py` | Three explicitly named offline utilities can run in the application environment. Tokenizer checks require the separate training environment. |
 | `tests/test_sft_v11.py` | No direct benchmark import. Included in the Feature 5 safe suite. |
 | `tests/test_evaluations.py` | No. The portable checks need neither private reports nor a training environment. |
 
-Safe default selection for development:
+Use the explicit development gate and disposable local Docker database.
 
 ```powershell
-.\scripts\dev.ps1 test -PytestArgs tests/test_agent.py,tests/test_local_model.py,tests/test_integration.py
+./scripts/dev.ps1 verify
 ```
 
 Never run bare `pytest` against a remote `DATABASE_URL`. Since Feature 1,
@@ -466,13 +598,13 @@ SHA-256 computed during the audit (nothing regenerated):
 | 3 | Eligibility policy module, D1 manual review, D2 one pending proposal, stale-evidence approval, migration 0002 (M2, part) | **verified** |
 | 3b | Reject, invalidate, expected_version, approval Idempotency-Key, append-only audit, fail-closed legacy proposals, migration 0003 (M2, rest) | **verified** |
 | 4 | Identity and authorization: roles/capabilities, workspaces, local personas, shared mode fail-closed, legacy routes secured (M3) | **verified locally** — 132 tests passed; live IdP unverified |
-| 5 | Cases, durable runs, worker with leases, two-tool gateway, mock provider and recovery (M4) | **verified locally** (mock only, 43 investigation tests after follow-up; owner review pending) |
+| 5 | Cases, durable runs, worker with leases, two-tool gateway, mock provider and recovery (M4) | **verified locally** with mock investigations and recovery |
 | 6 | Operator UI in `web/` (M5), Playwright, frontend checks | 6a and 6b verified locally through `77d0234`. Hosted CI pending. |
 | L2 | Nullable API fields and run attribution before Feature 7 | Verified locally. Type-only contract assertions remain in `web/api.ts`. |
 | 7 | Provider integration hardening (M6) | In 10826af, verified locally with contract fakes. Migration 0007. |
-| 8 | Evaluation catalog and read-only QLoRA diagnostic (M7) | Verified locally with the requested glass console. Pending owner review. |
-| 9 | CI, container, recovery drills (M8) | Backend CI brought forward. Remaining work deferred. |
-| 10 | Handoff docs (M9) | not started |
+| 8 | Evaluation catalog and read-only QLoRA diagnostic (M7) | In `6992ca4`, verified locally with the requested glass console. |
+| 9 | CI, container, recovery drills (M8) | Verified locally. Owner review and hosted workflow confirmation pending. |
+| 10 | Handoff, owner checklist and repeatable demo (M9) | **Local demo verified.** Final owner review pending. |
 
 ## 8. Feature log
 
@@ -1587,3 +1719,312 @@ catalog uses historical evidence.
   investigation calls, hosted Linux, live OIDC or external publication.
   Suggested review units are the evidence and backend checks, then the
   console, browser coverage and documentation. No Git writes or Feature 9.
+
+### 2026-12-21 — Feature 9, operational evidence and isolated recovery
+
+- Added a common disposable PostgreSQL runner for Windows and Linux CI.
+  The earlier Compose path failed on a Windows-reserved port. The runner
+  uses a generated credential, non-superuser database owner, loopback
+  port assignment and temporary storage. Backend and browser verification
+  no longer use the demo volume. Application settings honor the test
+  runner's dotenv disable flag. The credential audit uses synthetic input.
+- Added Ruff 0.14.10 to test dependencies, isolated the three offline
+  utility tests from tokenizer imports, and added an optional manual job.
+  Routine verification still uses nine explicit safe modules. It fails
+  on lint errors, skips, deselection or incomplete collection.
+- Added bounded JSON logs, SQL metrics and event summaries. The database
+  query compares the historical receipt with the refund and proposal.
+  The regression changes the current payment, then separately corrupts
+  and removes the refund inside a rolled-back test transaction. Only the
+  latter two changes trigger the ledger alert.
+- Docker builds frontend assets separately, installs runtime wheels and
+  runs as 10001:10001 with a read-only filesystem in the drill. A second
+  verification confirmed the default shared configuration refuses startup.
+  Packaged checks fetched the built UI and three verified evaluation
+  reports. The hosted result remained unavailable.
+- Final PowerShell gates with Python 3.13.5, Node 22.19.0 and local Docker
+  passed. `verify` ran Ruff, 261 tests with no skips, three plain and three
+  mock scenarios. `browser` passed TypeScript, Vite and 26 Edge checks.
+  The existing Starlette HTTPX deprecation and Lucide bundler warnings
+  remain. The optional three utilities passed offline, the read-only
+  QLoRA diagnostic verified the archive, and `pip check` passed.
+- `recovery` observed the post-commit exit, one natural lease reclaim,
+  one original pending proposal and zero pre-review refunds. Same-key
+  replay returned the same CAD 29 receipt. A new key returned 409.
+  Readiness fell to 503 while liveness stayed 200. A clean restore
+  returned readiness 200 and preserved exactly one proposal, one refund,
+  one reviewer decision and one replay record. No ledger mismatch.
+- Local checks covered workflow YAML, permissions, action pins, command
+  parity, PowerShell and Bash syntax. A hosted Linux run is still required
+  after owner publication. No external inference or deployment. Review
+  all new and modified files together before any further feature work.
+
+### Feature 10 local handoff (2026-12-21)
+
+The final planned milestone is complete for a local simulation. The owner
+requested one further project scan after the initial handoff. This entry
+supersedes earlier test counts and the old instruction to start Feature 10.
+
+#### Demo and handoff
+
+- The [fresh-start commands](../README.md#operator-console) use constrained
+  Python dependencies and the web lockfile. `./scripts/dev.ps1 demo` reserves
+  a loopback port, applies migrations to disposable PostgreSQL, seeds the
+  four payments and starts the API and independent mock worker. The
+  [tour](demo.md) and screenshots show what the analyst and reviewer see.
+  [Owner setup](owner-setup.md) covers configuration, cost, verification and
+  disable steps for optional services. No new keys are needed.
+- The [architecture](architecture.md), [API](api.md) and [experiment
+  reference](experiments.md) keep transaction boundaries and longer
+  procedures available without making them part of startup. The
+  [evaluation report](evaluation.md) distinguishes a policy refusal from
+  model success. The adapter missed all five eligible pairs despite 15/20
+  total passes. Neither model exceeded 50% balanced accuracy on this set.
+- A fresh Windows source copy excluded local settings, private artifacts
+  and reserved examples. Python 3.13.5, Node 22.19.0, a new virtual
+  environment, constrained editable install, `pip check`, `npm.cmd --prefix web ci`,
+  the web build and `./scripts/dev.ps1 demo-check` all passed. The interactive
+  launcher served the console on 8000. A second launch refused the busy
+  port. Ctrl+C removed the temporary container and freed the port. The
+  saved demo remained stopped.
+- The rehearsal also passed with conflicting inherited database, identity
+  and model settings. A wrong-server fixture received one configuration
+  read and zero writes. The browser used separate role contexts and checked
+  zero refunds at confirmation, the winning reviewer and proposal, one
+  matching CAD 29 receipt after reload and history, no extra proposal or
+  refund for the second case, and five archived regressions. The scripted
+  model inspects all four payments, so run the separate-invoice example
+  after the approval. The browser suite also checks that pair alone.
+- Ran both [direct API example](api.md#simulated-refund-workflow) blocks
+  and the [ledger check](demo.md#prove-the-ledger-count) in PowerShell on
+  another disposable launcher port. A legacy approval and its v1 replay
+  produced one CAD 29 row matching the payment, proposal and receipt IDs.
+
+#### Project review and corrections
+
+- Reproduced one latency sample for two resolved cases after rejecting
+  a shared stale proposal. [Operator SQL](../scripts/operations.py) now uses
+  the same primary or blocking proposal link as the queue. The new
+  [PostgreSQL regression](../tests/test_integration.py) verifies two samples
+  on rejection and zero on invalidation, with no refund in either case.
+- A fake remote Docker context previously reached the engine command.
+  [The launcher](../scripts/dev.ps1) now rejects overrides and nonlocal
+  endpoints before that call, then pins the inspected context for info,
+  volume, Compose and health commands. The [PowerShell fixture](../tests/test_dev.ps1)
+  passed on Windows PowerShell and PowerShell Core. It uses no real engine.
+- Pyright 1.1.407 initially reported 44 diagnostics across 45 selected files
+  using the Windows app interpreter. After corrections, 43 app, script and
+  test files passed with `.venv`, the container-only probe passed targeting
+  Linux, and the audit passed using `.venv-qlora` for its optional tokenizer.
+  The corrections make mandatory SQL results explicit, validate report
+  dictionaries through Pydantic, narrow provider metadata, and assert
+  required fixtures and a fresh lease. No checker or training dependency
+  was added to the app. The historical test diagnostics are resolved for
+  this selection. This was a scoped check, excluding benchmark definitions.
+
+#### Verification after the scan
+
+- `./scripts/dev.ps1 verify` passed the launcher fixture, Ruff, 263 tests
+  with no skips, 3/3 plain scenarios and 3/3 scripted scenarios.
+  `./scripts/dev.ps1 browser` passed TypeScript, Vite and 26 Edge tests,
+  including concurrent submissions, response loss and access changes.
+  The existing Starlette HTTPX deprecation and Lucide directive warnings
+  remain. The [CI job](../.github/workflows/backend.yml) includes the
+  context fixture and the independent four-part rehearsal.
+- Checked local links and anchors in 12 Markdown files, parsed 17 PowerShell
+  and five Bash examples, and compared the owner checklist to the settings
+  template. Workflow YAML, pinned actions, permissions and CI command parity
+  were checked locally. The hosted run still requires owner publication.
+- `./scripts/dev.ps1 recovery` rebuilt the non-root image. The crash after
+  commit preserved one pending proposal and zero refunds. A retry returned
+  the same receipt. A different key conflicted. During the outage readiness
+  was 503 and liveness was 200. A clean restore returned readiness 200
+  with one proposal, one refund, one approval event and one replay record.
+  There was one worker retry, one approval conflict and zero ledger errors.
+- The three offline utility checks passed. `python -B -m scripts.diagnose_qlora`
+  verified the frozen archive. The separate offline `--tokens` check verified
+  45 turns with a longest input of 912 tokens. No weights, datasets, reports
+  or migration files were edited. No training or reserved evaluation ran.
+- Stop for owner review. Follow the [resume checkpoint](#resume-checkpoint-2026-12-22-post-handoff-review)
+  for the launch command, outstanding limits and suggested review boundaries.
+
+### Post-handoff review (2026-12-22)
+
+This pass verified and refined the ten planned features in the owner's
+working tree. No migration, model training, deployment or Git write was needed.
+
+#### Findings and fixes
+
+- **Approval.** Before correction, a Boolean version could approve version 1.
+  A legacy pending proposal could also refund the other member of a pair
+  after a timestamp correction reversed the capture order. Both returned 200.
+  The [API](../ops_agent/main.py) now requires a positive JSON integer, and
+  [policy v3](../ops_agent/policy.py) checks refunds on both captures.
+  The regressions now return 422 and 409 respectively. The original approval
+  key still replays the exact receipt. The payment fingerprint format stays
+  at v2 so unchanged proposals continue to work.
+- **Concurrent writes.** The [PostgreSQL tests](../tests/test_integration.py)
+  synchronize two approvals on different invoices after both miss the same
+  replay key. One commits, the other conflicts and stays pending. One refund,
+  one approval event and one replay record remain. A separate test verifies
+  competing reviewer identities and the winning actor and target.
+- **Worker.** The [gateway](../ops_agent/gateway.py) rejects duplicate JSON
+  fields. The [worker](../ops_agent/worker.py) checks the listed facts again
+  under lock. A negative answer conflicting with a clear pair and a proposal
+  choosing between two pairs require clarification. Neither path creates
+  a refund or needs another model call. See [examples](architecture.md#how-the-worker-checks-a-model-answer).
+- **Isolation.** The demo and verification launchers clear inherited database
+  routing. Persistent startup rejects conflicting credentials. The doctor
+  checks remote probe permission and handles malformed local model replies.
+  The [launcher tests](../tests/test_dev.ps1) passed on both Windows shells.
+  Saved volumes were excluded from this run.
+- **Console.** [Display helpers](../web/display.tsx) and [review controls](../web/review.tsx)
+  are separate from route and session handling. The analyst can edit a sample
+  request, search short references and inspect timed steps. Approval requires
+  a visible comparison with another capture on the target invoice. An evidence
+  change closes confirmation. An early browser run exposed a historical
+  response fixture with no payment ID. The receipt now omits that optional
+  label when absent. The normal rehearsal checks the full stored payment ID.
+
+#### Local verification
+
+| Check | Observed result |
+| --- | --- |
+| `./scripts/dev.ps1 verify` | PowerShell fixture, Ruff, 293 passed in 173.42 s, zero skips, 3/3 plain and 3/3 scripted scenarios. |
+| `./scripts/dev.ps1 browser` | TypeScript and Vite passed. 26/26 Playwright checks passed, including 15 response timing checks also run independently. The last formatting pass rebuilt all 11 output files byte for byte. |
+| `./scripts/dev.ps1 demo-check` and `python -B -m scripts.demo --check --capture` | Both passed all four checks despite deliberately conflicting inherited settings. Checked horizontal fit on the review screen from 320 to 1440 px. Reviewed seven synthetic [screenshots](demo.md) from one session. |
+| Temporary clean install | Copied only the app, migrations, demo and build inputs, public reports and setup fixtures. A fresh venv, constrained editable install, `pip check`, `npm.cmd --prefix web ci`, build and four-part Edge demo passed. No project secrets or existing databases were copied. |
+| `./scripts/dev.ps1 recovery` | Rebuilt non-root image. Worker crash, lost response, outage and fresh restore passed. [Latest measurements](operations.md#local-repeat-on-2026-12-22) include one retry, one conflict and zero ledger inconsistencies. |
+| Pyright 1.1.407 | Zero errors or warnings across 43 selected application, script and test files, one Linux probe and the diagnostic using the optional training environment. |
+| Offline evidence | Three selected training utility tests passed. The diagnostic verified the archive. The cached tokenizer verified 45 turns with a maximum of 912 tokens. No new model scores. |
+| Documentation and CI | 214 local references across 12 Markdown files resolved. Two PowerShell scripts, 17 PowerShell examples and five Bash examples parsed. Five synthetic configuration cases passed in Git Bash. Workflow YAML, pinned actions, read permissions and the manual training option were checked locally. |
+
+The temporary demo stopped, the local demo port was released and no
+containers from the test images were running at handoff.
+
+Starlette still warns about its HTTPX test client, and Vite reports ignored
+Lucide module directives. These did not fail the checks. The local results
+do not establish hosted CI, shared identity, provider compatibility or
+production readiness. Stop for owner review at the [current checkpoint](#resume-checkpoint-2026-12-22-post-handoff-review).
+
+### Production readiness review (2026-12-22)
+
+Historical baseline before [production hardening](#production-hardening-2026-12-22).
+
+**Local simulation verified. Hold staging and production sign-off.**
+Checks used the current working tree, including the untracked packaging,
+console and operational files. No deployment was attempted.
+
+- Repeated `./scripts/dev.ps1 verify` with 293 passes in 199.04 s, zero
+  skips, the launcher fixture, Ruff and both 3/3 scenario runs. Repeated
+  `browser` with TypeScript, Vite and 26/26 Playwright passes, `demo-check`
+  with 4/4 checks and `recovery` with 4/4 drills. The recovery run counted
+  one retry, one approval conflict and zero ledger inconsistencies.
+- Local image `4a95793661c5` ran as UID/GID 10001. All 11 web assets
+  matched the local build. All 36 installed distributions other than pip
+  matched the backend pins. Package consistency checks passed. This
+  comparison establishes what was installed, without a security advisory scan.
+- Without shared identity settings the API and worker refused startup.
+  With a migrated disposable database the default image reported ready
+  yet rejected a simulated HTTP upstream login with 403. After trusting
+  the isolated proxy, a candidate non-owner role still received 503 on
+  callback. Lock attempts on five readable tables returned SQLSTATE 42501.
+  See the [runbook](operations.md#production-check-on-2026-12-22).
+- A temporary role with guarded lock permissions passed the signed fixture
+  flow. Requests with a demo persona, an unrelated origin or missing CSRF
+  were denied. An unrelated workspace received 404 for the case and
+  proposal. Readiness was 200 even while the worker was absent. Starting
+  the separate worker produced the proposal. Analyst approval returned 403,
+  reviewer approval and replay both returned 200. One refund, one decision
+  and one replay record persisted. No external model calls ran.
+- Additional Edge checks used the built UI on loopback HTTPS directly and
+  through a temporary TLS proxy. Two separate identities signed in and
+  signed out. The receipt, audit and ledger agreed after reload. The tests
+  used a synthetic issuer and test-only certificate acceptance. They do
+  not cover the owner's real identity service or production network.
+- Windows logged socket resets during TLS connection cleanup with the
+  default Proactor loop. The proxy run had no HTTP 5xx or page errors.
+  A repeat using a Selector loop in the temporary harness passed with no
+  resets or tracebacks. The shipped server configuration is unchanged.
+  The existing Starlette and Lucide warnings remain.
+- Next safe action is owner review of the [release evidence still needed](operations.md#release-evidence-still-needed).
+  No release, application, migration or infrastructure change was made.
+
+### Production hardening (2026-12-22)
+
+**Three findings addressed locally. Hold shared release.** Review the
+[runbook](operations.md#production-hardening-on-2026-12-22) and the full
+working tree at `6992ca4`, including untracked files. The package and
+browser used synthetic identities, temporary PostgreSQL and mock inference.
+No migrations or grants were applied to a saved or remote database.
+
+| Finding | Change and observed result |
+| --- | --- |
+| HTTPS login failed at an HTTP upstream | `TRUSTED_PROXY_IPS` is empty by default and shared-only. The API preserves the socket peer and checks the registered Host. A trusted peer with one replaced HTTPS scheme could sign in. Wrong Host, untrusted peer, competing scheme headers and a foreign Origin were denied. |
+| A read-only account could not lock sign-in and payment rows | `0008_runtime_health` adds guarded lock columns and a pending-insert restriction. `scripts.runtime_grants` prints separate API and worker SQL. Missing lock, excess membership edit and schema creation privileges each caused readiness 503. Non-owner roles completed review and replay without source-data writes. |
+| The API reported ready without a worker | Polls and reservations update a transient progress row. Shared readiness, `/health/worker` and the operator monitor detect missing or stale progress. Integration tests also covered old queued work, expired leases and recovery. Local readiness still permits an API without a worker. |
+
+#### Reproduction and evidence
+
+From an initialized checkout with local Docker and `CI=true`, use the
+[Windows or Linux commands](operations.md#run-the-gates). The following
+measurements are from Windows with Linux containers.
+
+- `./scripts/dev.ps1 verify` passed the launcher fixtures, Ruff, **309 tests**
+  in 173.26 s with zero skips, then 3/3 plain and 3/3 mock scenarios.
+  The 0008 to 0007 to 0008 round trip preserved the ledger and replay
+  receipt and discarded old polls. A direct lock-column edit returned 42501.
+- `./scripts/dev.ps1 browser` passed TypeScript, Vite and 26/26 Playwright
+  tests. `./scripts/dev.ps1 demo-check` passed 4/4 with a fresh database,
+  separate roles, one refund after reload and no second proposal for
+  equal amounts on separate invoices.
+- `./scripts/dev.ps1 recovery` rebuilt the non-root image and passed the
+  four local drills and two shared checks. The [results](operations.md#local-hardening-results)
+  include one retry, one conflict and zero ledger discrepancies. The shared
+  probe uses pre-verified sessions. It checks progress, evidence, allowed
+  actions, reviewer and proposal IDs, one receipt on reload and same-key
+  replay. A stopped worker's poll was aged in the disposable database.
+  The final repeat also verified that a worker using the API account
+  failed before claiming a run or recording progress.
+- Final local image `dd9ffe4af696` passed `pip check`. The 36 distributions
+  besides pip matched the constraints. All 11 console assets matched the
+  checkout byte for byte. The 51 application files stayed inside the
+  package allowlist. No application or test PostgreSQL containers were
+  running after cleanup. This is a consistency check only.
+- Additional one-off Edge runs used signed OIDC fixtures with cross-site
+  `form_post` and a temporary test certificate, directly and through
+  a loopback TLS proxy. Both desktop analyst and 390 px reviewer signed
+  in and out. The proxy returned two 303 callbacks, two 204 logouts
+  and no 5xx responses. The reviewer and proposal matched the audit.
+  A reloaded CAD 29 receipt matched the one refund, with zero remaining
+  sessions, page errors or external inference calls.
+
+#### Self-review and limits
+
+- The first proxy browser attempts timed out after successful responses.
+  The temporary harness then avoided repeated trust-store setup on its
+  private HTTP hop and allowed longer UI waits. Two proxy runs passed.
+  No timeout or certificate handling in the application changed. Windows
+  logged four socket resets during direct TLS cleanup with the Proactor
+  loop. Repeating with a Selector loop passed without resets.
+- Self-review added rejection of schema creation and elevated role
+  attributes, a completed-run check before approval and explicit worker
+  checks during database loss and restore. The first Linux type check
+  exposed a possibly unbound result in the shared probe. The probe now
+  waits for a terminal run and fails explicitly on timeout.
+- Offline Pyright 1.1.407 passed on 48 application, script and test files,
+  two probes under the Linux target and the separate QLoRA diagnostic.
+  The grant CLI matched the SQL applied by the drill and rejected four
+  invalid role arguments. All 12 Markdown files passed local link checks.
+  The workflow parsed with pinned actions and read-only repository access.
+  Both PowerShell scripts, 17 PowerShell blocks and seven Bash blocks
+  passed syntax checks. The working diff passed whitespace checks.
+- The existing Starlette TestClient deprecation and Lucide bundler
+  warnings remain. The grant check covers the mapped objects and role
+  flags. The owner still needs to audit memberships, default grants,
+  ownership and actual connection paths. Readiness is a routing signal.
+  A monitoring command alone cannot deliver an external notification.
+- **Next safe action** is owner review. Require separate authorization
+  for staging. Verify real TLS and OIDC, service permissions, alert
+  delivery, hosted CI, security and load checks, and a separate restore
+  before release. No staging, commits, pushes or deployment occurred.
