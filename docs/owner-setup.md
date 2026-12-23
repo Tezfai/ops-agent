@@ -9,6 +9,21 @@ project credentials. The regular Windows development path uses the
 [persistent database](../README.md#local-postgresql-recommended-no-accounts-needed)
 and separate API and worker terminals.
 
+## Choose the smallest setup for your task
+
+| Goal | Setup | What changes |
+| --- | --- | --- |
+| Explore the console | [Temporary demo](../README.md#operator-console) | Disposable database and scripted model. No credentials. |
+| Keep cases after shutdown | [Persistent local setup](../README.md#persistent-development) | A named Docker volume stores cases and decisions. |
+| Try a model on your machine | [Ollama](#local-model-with-ollama) | Use the persistent launcher and a loopback model endpoint. |
+| Try a hosted model | [OpenAI](#hosted-inference-with-openai) | Explicit opt-in, synthetic evidence only and potential inference charges. |
+| Evaluate a shared environment | [Identity setup](#shared-identity) and [release checklist](operations.md#before-any-shared-deployment) | Requires owner approval, HTTPS, dedicated database roles and a continuously running worker. |
+| Check a pull request | [GitHub Actions](#github-actions) | The standard workflow uses isolated PostgreSQL and mock inference. |
+
+[Neon](#hosted-postgresql-with-neon) is an optional database host. Using a
+remote database does not host the console or start the worker. Keep the
+local demo and its switchable personas off public networks.
+
 ## Where settings belong
 
 - For optional development settings, use the ignored project `.env` on the

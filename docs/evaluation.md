@@ -1,29 +1,30 @@
-# Evaluation catalog and QLoRA diagnostic
+# Why the QLoRA adapter stayed experimental
 
-Catalog v1 · Feature 8 evidence · Offline checks repeated 22 December 2026
+[Open the comparison](#inspect-the-results) · [Results table](#matched-validation-observations) · [Offline checks](#reproduce-the-checks-offline) · [Training recipe](experiments.md#rtx-3070-4-bit-pilot)
 
-The adapter passed 15 of 20 cases and missed **every eligible duplicate**.
-The base passed five of 20 and failed every negative case. Both achieve a
-50% balanced score. The adapter remains experimental and unavailable in
-investigations.
+The base Qwen3-4B model and its adapter made opposite mistakes on the
+same 20 synthetic validation cases. The base passed all five cases that
+needed a proposal and failed all 15 that did not. The adapter reversed
+those outcomes. It missed **every eligible duplicate**.
 
-The [shared-mode checks](operations.md#production-hardening-on-2026-12-22)
-exercise the mock worker and access controls. They add no model calls,
-training examples or scores to this historical comparison. Worker health
-does not measure model quality.
+| How you score the run | Base | Adapter |
+| --- | ---: | ---: |
+| Count every case equally | 5/20 = 25% | 15/20 = 75% |
+| Give eligible and negative groups equal weight | (100% + 0%) / 2 = 50% | (0% + 100%) / 2 = 50% |
 
-The 15 negative cases account for 75% of this validation sample. A model
-can therefore pass three quarters of the cases while identifying zero
-eligible duplicates. Compare the two group rates before the overall rate.
-The [three-minute tour](demo.md) shows the five regressions in the UI.
-The [experiment reference](experiments.md) separates the historical CLI
-and training recipes from the offline diagnostic.
+The raw score rewards the more common outcome in this sample. A reviewer
+would never see a correct proposal from the adapter on these five eligible
+cases. That is why the adapter is unavailable for investigations.
 
-The [current worker](architecture.md#how-the-worker-checks-a-model-answer)
-asks for clarification when a model dismisses a possible duplicate.
-That safeguard cannot turn a historical miss into a pass. The December 22
-checks verified the archive and the console's comparison without running
-inference, changing the prompts or rescoring the cases.
+**Model quality and backend safety are separate measurements.** The
+backend refused 14 ineligible proposal attempts by the base model.
+Those refusals protected the ledger. The model still failed each case.
+The current [worker cross-check](architecture.md#how-the-worker-checks-a-model-answer)
+also requests clarification when a model dismisses a possible duplicate.
+
+The December 22 offline checks verified the saved reports and display.
+They did not run inference or change the historical scores. The separate
+[development protocol](#separate-development-observations) uses different cases.
 
 ## Inspect the results
 

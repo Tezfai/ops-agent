@@ -17,13 +17,22 @@ Status labels: **verified** (tested in this checkout), **partial**, **missing**,
 
 ## Resume checkpoint (2026-12-22, post-handoff review)
 
-**Local hardening verified on Windows. Stop for owner review.** Feature 10
-(guide M9) is the last planned feature. At handoff `main` and the local
-`origin/main` reference both point to `6992ca4` (Feature 8). Feature 9
-was already unstaged when Feature 10 began. Review both and the subsequent
-hardening together, including untracked files. The local tree has 34
-modified and 33 untracked paths. No staging, commits, pushes,
-live inference or deployment.
+**Local hardening verified on Windows.** Feature 10 (guide M9) is the
+last planned feature. At the start of the public documentation review,
+`main` and the local `origin/main` reference both pointed to `0c5c7e5`.
+That commit includes Features 9 and 10 and production hardening. The
+earlier inventory and suggested commit boundaries below are historical.
+
+**Public documentation review, 22 December 2026.** Start with the
+[README](../README.md) and [tour](demo.md). The console build and
+`demo-check` passed locally. The [case example](investigations.md#try-a-case-on-windows)
+and [approval replay](api.md#simulated-refund-workflow) passed against
+separate temporary demos. The first reached a proposed result. The
+second returned the same receipt twice and one CAD 29 ledger entry.
+The documentation review checked 330 local links and syntax for 17
+PowerShell and eight Bash examples. Native Linux execution remains open.
+Only documentation changed. The broader test counts below are from the
+earlier hardening run. Next step is owner review of the public guides.
 
 **Hold shared release.** The [hardening pass](#production-hardening-2026-12-22)
 addresses the three local findings from the [baseline](#production-readiness-review-2026-12-22).
@@ -92,6 +101,8 @@ boundary, both [service accounts](operations.md#migrate-and-verify-two-service-a
 and [worker alert delivery](operations.md#monitor-the-worker-separately).
 
 ### Suggested owner commit boundaries
+
+Historical grouping before `0c5c7e5`. These changes are now in that commit.
 
 1. Feature 9 operational events, SQL and event summaries, settings
    isolation, Ruff, tests and disposable database runner.

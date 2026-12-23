@@ -2,8 +2,16 @@
 
 [Start here](../README.md#operator-console) · [How decisions work](architecture.md) · [Reproduction and scoring](evaluation.md)
 
-**Question for the audience** — Four charges have the same amount. Which
-one, if any, should a reviewer consider refunding?
+Four successful payments have the same amount. Can you identify the
+one that qualifies for a simulated refund? Run this tour in order.
+The first approval changes what the second investigation will see.
+
+| Checkpoint | What you should see | Total refunds |
+| --- | --- | ---: |
+| First investigation | One pending proposal on the repeated invoice | 0 |
+| Reviewer confirms | One approved proposal with a receipt | 1 |
+| Page reload | The same receipt ID in history | 1 |
+| Second investigation | No new proposal | 1 |
 
 ## Before the clock starts
 
@@ -18,7 +26,14 @@ If a case stays queued, check `/health/worker` on the printed local origin.
 See [worker alerts](operations.md#monitor-the-worker-separately) before
 retrying. Keep the demo on loopback with `TRUSTED_PROXY_IPS` empty.
 
-[Desktop queue](images/start.jpg) · [Mobile queue](images/start-mobile.jpg) · [Mobile review](images/review-mobile.jpg)
+<details>
+<summary>Preview the desktop and mobile layouts</summary>
+
+![Empty desktop queue with the sample request action](images/start.jpg)
+
+[Mobile queue](images/start-mobile.jpg) · [Mobile review](images/review-mobile.jpg)
+
+</details>
 
 Each launch has a fresh, temporary database. If a previous rehearsal is
 still running, stop it with Ctrl+C and start another. Do not reset the
@@ -31,15 +46,17 @@ persistent demo. All amounts, identities and references are synthetic.
    customer ID. No case exists until you submit the form.
 2. Choose **Create case**, keep **Simulation · scripted model** selected
    and choose **Investigate**. Wait for **Proposed** and **Pending**.
-3. In [the analyst view](images/investigation.jpg), point to **List payments**
-   and **Propose refund**. Show four CAD 29.00 captures across three invoices. Expand the
+3. Find **List payments** and **Propose refund** in the run. Compare the
+   four CAD 29.00 captures across three invoices. Expand the
    short references. Payments `A8648F77` and `6FCCEE3B` share invoice
    `4F90B07C`. Both match the invoice amount and payment method. The
    second capture occurred later. It is the proposed target.
 
-**Say** “The worker listed payments and requested a proposal. The server
+![Analyst view with payment evidence and the investigation steps](images/investigation.jpg)
+
+> **Takeaway** · The worker listed payments and requested a proposal. The server
 checked the evidence. The analyst can inspect it, and there is still no
-refund.”
+refund.
 
 ## 0:45–1:40 · Make the human decision
 
@@ -60,9 +77,9 @@ receipt ID changes between rehearsals.
 
 ![Approved proposal history showing the reviewer and original CAD 29.00 receipt](images/approved-receipt.jpg)
 
-**Say** “The server checked the proposal again at approval. A repeated
+> **Takeaway** · The server checked the proposal again at approval. A repeated
 request can recover this receipt. A second reviewer cannot issue a
-second refund for the same payment.”
+second refund for the same payment.
 
 ## 1:40–2:20 · Check the other invoices
 
@@ -73,9 +90,9 @@ of a new proposal. The last two payments have different invoice references.
 Return to [Cases](images/queue.jpg). Both cases are resolved. Search for
 the first case's short reference, including the `#`, then clear the filter.
 
-**Say** “The script checks all four payments for this customer. The earlier
+> **Takeaway** · The script checks all four payments for this customer. The earlier
 duplicate now has a prior refund. Each remaining invoice has one capture.
-Matching amounts alone are insufficient.”
+Matching amounts alone are insufficient.
 
 Order matters. The scripted provider examines the payment list and does
 not select an invoice from the wording of a ticket. The separate-invoice
@@ -84,12 +101,12 @@ payments without a prior refund.
 
 ## 2:20–3:00 · Explain the model result
 
-Open **Evaluations → Matched validation**. Point to 5/20 versus 15/20.
+Open **Evaluations → Matched validation**. Compare 5/20 with 15/20.
 Select **5 regressions** and inspect an eligible pair.
 
-**Say** “The adapter passed the 15 negative cases and missed every one
+> **Takeaway** · The adapter passed the 15 negative cases and missed every one
 of the five eligible duplicates. Weight the two groups equally and both
-models score 50%. That is why the adapter stays experimental.”
+models score 50%. That is why the adapter stays experimental.
 
 These are historical, verified observations. Opening this view runs no
 model. For an example of a block, show the **Blocked proposals** row and
@@ -122,6 +139,18 @@ receipt after reload and history navigation, and confirms the ledger still
 has one row after the second case. The last check opens the archived
 comparison and verifies the five regressions.
 
+## If your result differs
+
+| Symptom | Next check |
+| --- | --- |
+| The console opens with old cases | Verify the port printed by the temporary launcher. A saved demo can contain earlier decisions. |
+| The reviewer cannot confirm | Open the linked case and compare both captures. If the evidence changed, reload the proposal and follow the available review actions. |
+| The second case proposes a refund | Check whether the first approval has a receipt in this same session. Do not approve a second time to test a retry. |
+| An evaluation is unavailable | Check the [archive verification steps](evaluation.md#inspect-the-results). The catalog does not need model credentials. |
+
+<details>
+<summary>Maintainers · Refresh the screenshots</summary>
+
 The seven screenshots came from one local Edge rehearsal in UTC.
 The console uses the browser's time zone. Your displayed times may differ.
 To capture new copies after a build, run
@@ -130,3 +159,5 @@ The command writes only the rehearsal images under ignored `web/preview/`.
 Review them for synthetic content before copying the seven JPEGs to
 `docs/images/`. Keep the investigation, decision and receipt from the
 same session so the references agree.
+
+</details>

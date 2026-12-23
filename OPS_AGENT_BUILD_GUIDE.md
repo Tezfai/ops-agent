@@ -424,9 +424,10 @@ Prepare a non-root container build for API and worker, with frontend assets buil
 
 ## 14. Implementation sequence and checkpoints
 
-**2026-12-22 verification.** The owner's last commit is `6992ca4` (Feature 8).
-The current working tree includes Feature 9 (operations and recovery)
-and Feature 10 (handoff and repeatable demo). The guide numbers M0–M9
+**2026-12-22 documentation review.** Commit `0c5c7e5` includes Feature 9
+(operations and recovery), Feature 10 (handoff and repeatable demo) and the
+hardening pass. Start with the [public documentation map](README.md#documentation)
+for the demo, API examples, results and operating instructions. The guide numbers M0–M9
 map to the [project's numbered features](docs/implementation-status.md#7-feature-plan-and-progress).
 The production hardening pass adds `0008_runtime_health` after
 `0007_run_providers`. It adds protected lock columns and disposable worker
@@ -493,4 +494,3 @@ Create or update README.md with a short product description, one architecture di
 7. Git status and suggested commit boundaries. Leave committing and pushing to the owner.
 
 Use precise readiness labels: “local demo verified” requires a fresh start and browser walkthrough; “shared staging ready” additionally requires verified identity, isolation, migrations and recovery in a staging environment; “production ready” requires deployment-specific operational review and evidence. This project remains a simulated refund system even if every software check passes. Real payments would require a separately designed and approved integration.
-

@@ -2,6 +2,16 @@
 
 [Local demo](../README.md) · [Observed results](evaluation.md) · [Ownership and costs](owner-setup.md)
 
+**Looking for the model results?** [Inspect the saved comparison](evaluation.md)
+without downloading weights, preparing a training set or making a paid call.
+
+| Research question | Reference |
+| --- | --- |
+| How did the early agent call tools? | [Hosted CLI](#hosted-agent) and [local adapter](#untuned-local-small-model-adapter) |
+| How were training and validation examples separated? | [Synthetic dataset v1.1](#balanced-v11-dataset) |
+| What was frozen for the matched comparison? | [Qwen3-4B configuration](#frozen-qwen3-4b-lora-pilot) |
+| How was the 4-bit adapter trained? | [RTX 3070 pilot](#rtx-3070-4-bit-pilot) |
+
 These are the original CLI and training procedures, kept separately
 from the product walkthrough. Run examples from the repository root.
 The default demo and its verification need none of these live commands.

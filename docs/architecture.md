@@ -10,6 +10,48 @@ worker observe? What did an authorized human actually decide?
 
 ## Follow one case
 
+The [console](../web/main.tsx) and [API](../ops_agent/main.py) share an
+origin. The API and [worker](../ops_agent/worker.py) run in separate
+processes. The following sequence shows the successful path for one
+eligible duplicate. The worker reads its queue from PostgreSQL, so
+closing the analyst's tab does not stop the investigation.
+
+```mermaid
+sequenceDiagram
+    participant A as Analyst
+    participant API as FastAPI
+    participant DB as PostgreSQL
+    participant W as Worker
+    participant M as Model
+    participant R as Reviewer
+    A->>API: Create case
+    API->>DB: Save case
+    API-->>A: 201 with case ID
+    A->>API: Request investigation
+    API->>DB: Enqueue run
+    API-->>A: 202 with run ID and status URL
+    W->>DB: Claim run and commit lease
+    W->>M: Request next action
+    M-->>W: list_payments
+    W->>DB: Load scoped payments and persist evidence
+    W->>M: Return bounded evidence
+    M-->>W: propose_refund for one observed payment
+    W->>DB: Recheck facts and save pending proposal
+    R->>API: Inspect proposal and linked evidence
+    API-->>R: Target, version and allowed actions
+    R->>API: Approve with version and operation key
+    API->>DB: Check access, lock, validate and commit
+    API-->>R: Simulated refund receipt
+```
+
+To trace one example, run the [PowerShell investigation](investigations.md#try-a-case-on-windows).
+Follow `case.id` to `latest_run_id`, then `run.proposal_id` to the target
+`payment_id`. After approval the receipt contains both the proposal and
+payment IDs. The audit event targets the proposal and identifies the
+winning reviewer. Two equal amounts alone cannot establish that chain.
+
+### Where the state lives
+
 | Stage | Code to inspect | What survives a restart |
 | --- | --- | --- |
 | Create and queue | [FastAPI routes](../ops_agent/main.py), [investigations](../ops_agent/investigations.py) | Customer scope, request, initiating actor, attempt, pinned provider and model, prompt version and deadline |
@@ -132,6 +174,20 @@ A later correction can change the current payment. Historical views use
 the amount and currency on the stored refund. The [metrics query](../scripts/operations.py)
 compares the stored receipt and ledger instead of substituting today's
 payment amount.
+
+## What can safely be retried
+
+| What was repeated? | Result | Test |
+| --- | --- | --- |
+| Same reviewer, key, proposal and version | Both callers get 200 and the same receipt. One refund persists. | `test_concurrent_replay_of_same_proposal` |
+| Different reviewers racing for one proposal | One 200, one 409. The approval audit names the winner. | `test_two_verified_reviewers_commit_one_refund` |
+| Worker restarts after committing a proposal | A new lease holder finishes the existing run with the same proposal. | [Crash drill](../scripts/recovery.py) |
+| External model request with an unconfirmed result | The worker stops with `provider_response_unknown` to avoid a second charge. | [Provider call rules](investigations.md#provider-calls) |
+
+The first two cases use [PostgreSQL integration tests](../tests/test_integration.py).
+The database can guarantee one committed simulated refund because it owns
+all writes for that decision. It cannot determine whether an external
+provider billed a request after a connection failed.
 
 ## Shared service boundaries
 

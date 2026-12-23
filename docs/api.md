@@ -5,6 +5,15 @@
 Use this reference for direct API clients. The [three-minute demo](demo.md)
 uses the console, which also shows the linked case and review evidence.
 
+| Goal | Example | Expected result |
+| --- | --- | --- |
+| Follow the agent from a case to a proposal | [Queue and poll an investigation](investigations.md#try-a-case-on-windows) | The run links to evidence and a pending proposal. |
+| Test approval retries without the agent | [Create a direct proposal and replay approval](#simulated-refund-workflow) | Two successful responses share one ledger ID. |
+| Diagnose a stalled run | [Health probes](#health-probes) | Check worker progress independently of API liveness. |
+
+Use a **fresh temporary demo for each example**. An approval changes the
+evidence for the next investigation.
+
 ## Identity and workspace permissions
 
 Local development needs no identity account or key. `APP_ENV=local` and
@@ -96,41 +105,61 @@ This exercise creates a direct proposal, which has no linked investigation.
 It demonstrates backend replay. The console withholds approval when
 comparison evidence is missing.
 
-In a second PowerShell terminal inspect the synthetic pair first.
+### 1. Inspect the pair and propose the later capture
+
+In a second PowerShell terminal use the port printed by the demo. These
+commands are for the four-payment synthetic seed only. The API checks
+eligibility independently of how the client selected a candidate.
 
 ```powershell
+$base = 'http://127.0.0.1:8000'
 $analyst = @{ 'X-Demo-Persona' = 'analyst' }
 $reviewer = @{ 'X-Demo-Persona' = 'reviewer' }
-Invoke-RestMethod http://127.0.0.1:8000/api/v1/me -Headers $analyst
-$payments = Invoke-RestMethod http://127.0.0.1:8000/payments -Headers $analyst
+$payments = Invoke-RestMethod "$base/api/v1/payments" -Headers $analyst
 $payments | Format-Table id, invoice_id, amount_cents, currency, captured_at
-$duplicate = @($payments | Group-Object invoice_id | Where-Object { $_.Count -eq 2 } | ForEach-Object { $_.Group | Sort-Object captured_at | Select-Object -Last 1 })[0]
-$body = @{ payment_id = $duplicate.id } | ConvertTo-Json
-$proposal = Invoke-RestMethod http://127.0.0.1:8000/refund-proposals -Method Post -ContentType 'application/json' -Body $body -Headers $analyst
-Invoke-RestMethod http://127.0.0.1:8000/refunds -Headers $reviewer
-$proposal
+$pairs = @($payments | Group-Object invoice_id | Where-Object { $_.Count -eq 2 })
+if ($payments.Count -ne 4 -or $pairs.Count -ne 1) { throw 'Expected the four demo captures' }
+$before = Invoke-RestMethod "$base/api/v1/refunds" -Headers $reviewer
+if ($before.Count -ne 0) { throw 'Start a fresh temporary demo' }
+$target = $pairs[0].Group | Sort-Object captured_at | Select-Object -Last 1
+$body = @{ payment_id = $target.id } | ConvertTo-Json
+$proposal = Invoke-RestMethod "$base/api/v1/proposals" -Method Post -ContentType 'application/json' -Body $body -Headers $analyst
+$proposal | Select-Object id, payment_id, status, version
 ```
 
-Confirm the proposed payment is the later capture on the same invoice.
-Only a reviewer should execute the next block. This local shell represents
-both personas to demonstrate the API contract.
+Stop here to review. Confirm the proposed payment matches the later
+capture on the repeated invoice, both are CAD 29.00 and the proposal
+is pending. The shell represents two local demo personas. Anyone on
+this machine can switch them. Keep this server on loopback.
+
+### 2. Approve once and replay the same request
+
+As the reviewer, run this block once. The second POST deliberately uses
+the legacy alias for the same handler. It keeps the same actor, key,
+proposal and expected version.
 
 ```powershell
-$review = @{ expected_version = $proposal.version } | ConvertTo-Json
 $reviewer['Idempotency-Key'] = "demo-$([guid]::NewGuid())"
-$refund = Invoke-RestMethod "http://127.0.0.1:8000/refund-proposals/$($proposal.id)/approve" -Method Post -ContentType 'application/json' -Body $review -Headers $reviewer
-$refund
-Invoke-RestMethod "http://127.0.0.1:8000/api/v1/proposals/$($proposal.id)/approve" -Method Post -ContentType 'application/json' -Body $review -Headers $reviewer
-Invoke-RestMethod "http://127.0.0.1:8000/refund-proposals/$($proposal.id)" -Headers $analyst
-Invoke-RestMethod http://127.0.0.1:8000/refunds -Headers $analyst
+$request = @{
+    Method = 'Post'
+    ContentType = 'application/json'
+    Headers = $reviewer
+    Body = @{ expected_version = $proposal.version } | ConvertTo-Json
+}
+$first = Invoke-RestMethod "$base/api/v1/proposals/$($proposal.id)/approve" @request
+$replay = Invoke-RestMethod "$base/refund-proposals/$($proposal.id)/approve" @request
+$ledger = Invoke-RestMethod "$base/api/v1/refunds" -Headers $analyst
+if ($ledger.Count -ne 1 -or !$first.id -or $first.id -ne $replay.id -or $first.id -ne $ledger[0].id) {
+    throw 'Expected two matching receipts and exactly one ledger entry'
+}
+$ledger | Select-Object id, proposal_id, payment_id, amount_cents, currency
 ```
 
-The empty list before approval and single CAD 2900-cent refund after approval
-demonstrate the workflow. Repeating the approval with the same
-`Idempotency-Key` and body returns the same receipt. `GET /payments`,
-`GET /refund-proposals`, and `GET /refunds` expose only the fixed demo customer.
-Local demo personas simulate the roles on loopback. Anyone at this computer
-can switch personas. Never expose this mode on a shared network.
+Expect one row with `2900` cents and `CAD`. If the first response is
+lost, keep `$request` intact and retry the same URL with `@request`.
+Running the whole block again generates a different key and the already
+decided proposal will conflict. Inspect the [review actions](#review-actions)
+before deciding how to recover.
 
 The seed inserts one CAD 29 invoice with two captures and two separate CAD 29
 invoices with one legitimate capture each. It is repeatable and preserves

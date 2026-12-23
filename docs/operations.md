@@ -6,6 +6,21 @@ Use only synthetic data. The checks use a mock model and temporary local
 PostgreSQL. No payment service, Neon account, OIDC tenant, model credentials
 or GPU is needed. The image is for verification. No deployment was made.
 
+## Start with the symptom
+
+| Observation | First check | Next action |
+| --- | --- | --- |
+| UI loads but a case stays queued | `GET /health/worker` | Check the [worker reason](#monitor-the-worker-separately) and the original run ID before retrying. |
+| Readiness is 503 but liveness is 200 | Read `reason` on `/health/ready` | Check the [probe contract](api.md#health-probes), migration head and [role grants](#migrate-and-verify-two-service-accounts). |
+| Login fails behind a proxy | Compare the registered HTTPS host with the upstream Host and the actual socket peer | Follow [ingress setup](#configure-one-public-origin). Keep Uvicorn proxy processing disabled. |
+| Approval response disappeared | Read the proposal and nested refund with the same authorized account | [Replay the original request](api.md#simulated-refund-workflow) using the original key and version. |
+| A receipt and ledger disagree | Check `ledger_inconsistencies` and preserve the audit IDs | Stop approvals and follow [the reconciliation guidance](#read-the-signals). |
+
+For a first visit, use the [interactive demo](../README.md#operator-console).
+For release review, start with the [current shared-mode contract](#production-hardening-on-2026-12-22).
+The [historical baseline report](#production-check-on-2026-12-22) describes the
+failures that motivated those changes.
+
 ## Run the gates
 
 Start at the repository root with Docker running Linux containers on a local

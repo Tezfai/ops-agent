@@ -1,50 +1,15 @@
-# Investigation handoff
+# Investigating a duplicate charge
 
 [Demo](demo.md) · [Architecture](architecture.md) · [API reference](api.md) · [Checkpoint](implementation-status.md)
 
-## Verification boundary
-
-Run `./scripts/dev.ps1 demo-check` after building the console to exercise
-the actual four-capture seed with a separate worker. The walkthrough
-uses the same customer twice. After approval, the prior refund and two
-unrelated invoices produce a second case with no new proposal. The
-isolated browser suite below also tests a customer with just two payments
-on distinct invoices.
-
-Run `./scripts/dev.ps1 verify` from the project root for the same backend
-checks as GitHub Actions, including crash recovery in an isolated schema.
-For the packaged services, `./scripts/dev.ps1 recovery` waits out a real
-lease after a post-commit crash, verifies the exact receipt on replay, then
-restores an in-memory backup into a new database. A second isolated
-database checks shared roles, API access to the completed run and evidence,
-reviewer approval, receipt replay and missing or stale worker alerts. See the
-[operations runbook](operations.md) for the measured results and how to
-correlate the queue request, worker steps and approval without logging evidence.
-Run `./scripts/dev.ps1 browser` for the separate isolated Playwright checks.
-They reload an active run, check its ID, exercise two reviewer contexts,
-replay a receipt, verify one refund, and cover rejection and separate invoices.
-The harness holds the model until the browser confirms the same running ID.
-Two approval requests must reach the test server before either proceeds.
-Both contexts use the same demo reviewer. The separate PostgreSQL test
-uses two distinct reviewers with a fake identity provider. It checks the
-winning actor, proposal target and full receipt against the committed rows.
-A separate test drops a successful response after the server has processed it.
-The seven scripted scenarios also exercise a replacement while confirming, a rival
-decision, stale evidence at an unchanged version and post-approval corrections.
-Only the Python harness changes synthetic evidence in its disposable schema.
-The browser checks the requested and observed model before and after releasing
-the worker. An eighth workflow runs the local provider through a mock HTTP
-transport and verifies one refund after reviewer approval and reload.
-Two additional browser tests cover synthetic historical attribution and
-explicit hosted consent. None contacts an inference service.
-
-The harness runs `web/response-body.spec.js` once alongside the duplicate
-scenario. To run it independently after installing the web dependencies,
-use `npm.cmd --prefix web test -- response-body.spec.js --workers=1`.
-These tests use in-memory response streams. The browser scenario also
-delivers idle identity check headers, waits for the console to start reading
-the body, refreshes successfully, then finishes the older 401. The reviewer
-must still be able to open and dismiss the confirmation.
+| Task | Where to start |
+| --- | --- |
+| Work a case in the browser | [Operator walkthrough](#operator-walkthrough) |
+| Send the requests from a terminal | [PowerShell example](#try-a-case-on-windows) |
+| Implement polling, queue filters or activity | [Console API contract](#console-api-contract) |
+| Choose a model or investigate a timeout | [Provider calls](#provider-calls) |
+| Recover an interrupted run | [Boundaries and recovery](#boundaries-and-recovery) |
+| Check what the automated suites cover | [Verification boundary](#verification-boundary) |
 
 ## Operator walkthrough
 
@@ -117,17 +82,11 @@ session transitions. Live OIDC remains unverified.
 
 ## Try a case on Windows
 
-Use synthetic data only. Start Docker Desktop. For a clean checkout run
-`./scripts/dev.ps1 setup` once. On an existing checkout with dependencies
-and an initialized demo, run `./scripts/dev.ps1 migrate` to upgrade without
-reseeding. Start `./scripts/dev.ps1 start` and `./scripts/dev.ps1 worker`
-in separate PowerShell terminals. Stop either with Ctrl+C.
-
-In a third terminal, use the local analyst persona.
-
-Alternatively, run the same requests in a second terminal while
-`./scripts/dev.ps1 demo` is running on port 8000. That launcher starts the
-worker and supplies a fresh database for you.
+Start a [fresh temporary demo](../README.md#operator-console) and leave
+it running. In a second PowerShell terminal use the local analyst persona.
+Use the launcher's port if it differs from 8000. The launcher already
+starts a worker. For a saved database follow [persistent setup](../README.md#persistent-development)
+instead and start the worker separately.
 
 ```powershell
 $base = 'http://127.0.0.1:8000'
@@ -139,12 +98,21 @@ $body = @{
 $case = Invoke-RestMethod "$base/api/v1/cases" -Method Post -Headers $analyst -ContentType 'application/json' -Body $body
 $path = "$base/api/v1/cases/$($case.id)"
 $run = Invoke-RestMethod "$path/runs" -Method Post -Headers $analyst -ContentType 'application/json' -Body '{"provider":"mock"}'
-Invoke-RestMethod "$base$($run.status_url)" -Headers $analyst | ConvertTo-Json -Depth 5
+$deadline = (Get-Date).AddSeconds(30)
+do {
+    $result = Invoke-RestMethod "$base$($run.status_url)" -Headers $analyst
+    if ($result.state -notin 'queued','running') { break }
+    Start-Sleep -Milliseconds 500
+} while ((Get-Date) -lt $deadline)
+$result | Select-Object id, state, decision, proposal_id, error_code
 Invoke-RestMethod $path -Headers $analyst | ConvertTo-Json -Depth 5
 Invoke-RestMethod "$path/events" -Headers $analyst | ConvertTo-Json -Depth 5
 ```
 
-Repeat the GETs to refresh. A fresh seed produces one pending proposal for
+The client stops polling after 30 seconds. This leaves the run intact.
+If still queued or running, check [worker health](api.md#health-probes)
+and repeat the GETs with the same run ID. On a fresh seed expect
+`completed`, `proposed` and a proposal ID. The pending proposal is for
 CAD 29.00. Existing pending proposals can be reused. A prior approval
 changes the evidence. No refund occurs in this walkthrough. Use the separate
 [human review instructions](demo.md) to review the linked proposal.
@@ -349,3 +317,47 @@ No raw provider bodies or private reasoning are stored.
   `./scripts/dev.ps1 test -PytestArgs tests/test_integration.py,-k,test_run`.
   The crash test exits a child process after commit and expires the lease in
   its disposable schema. It never modifies the demo database.
+
+## Verification boundary
+
+Run `./scripts/dev.ps1 demo-check` after building the console to exercise
+the actual four-capture seed with a separate worker. The walkthrough
+uses the same customer twice. After approval, the prior refund and two
+unrelated invoices produce a second case with no new proposal. The
+isolated browser suite below also tests a customer with just two payments
+on distinct invoices.
+
+Run `./scripts/dev.ps1 verify` from the project root for the same backend
+checks as GitHub Actions, including crash recovery in an isolated schema.
+For the packaged services, `./scripts/dev.ps1 recovery` waits out a real
+lease after a post-commit crash, verifies the exact receipt on replay, then
+restores an in-memory backup into a new database. A second isolated
+database checks shared roles, API access to the completed run and evidence,
+reviewer approval, receipt replay and missing or stale worker alerts. See the
+[operations runbook](operations.md) for the measured results and how to
+correlate the queue request, worker steps and approval without logging evidence.
+Run `./scripts/dev.ps1 browser` for the separate isolated Playwright checks.
+They reload an active run, check its ID, exercise two reviewer contexts,
+replay a receipt, verify one refund, and cover rejection and separate invoices.
+The harness holds the model until the browser confirms the same running ID.
+Two approval requests must reach the test server before either proceeds.
+Both contexts use the same demo reviewer. The separate PostgreSQL test
+uses two distinct reviewers with a fake identity provider. It checks the
+winning actor, proposal target and full receipt against the committed rows.
+A separate test drops a successful response after the server has processed it.
+The seven scripted scenarios also exercise a replacement while confirming, a rival
+decision, stale evidence at an unchanged version and post-approval corrections.
+Only the Python harness changes synthetic evidence in its disposable schema.
+The browser checks the requested and observed model before and after releasing
+the worker. An eighth workflow runs the local provider through a mock HTTP
+transport and verifies one refund after reviewer approval and reload.
+Two additional browser tests cover synthetic historical attribution and
+explicit hosted consent. None contacts an inference service.
+
+The harness runs `web/response-body.spec.js` once alongside the duplicate
+scenario. To run it independently after installing the web dependencies,
+use `npm.cmd --prefix web test -- response-body.spec.js --workers=1`.
+These tests use in-memory response streams. The browser scenario also
+delivers idle identity check headers, waits for the console to start reading
+the body, refreshes successfully, then finishes the older 401. The reviewer
+must still be able to open and dismiss the confirmation.
