@@ -1,5 +1,10 @@
 # Why the QLoRA adapter stayed experimental
 
+> **Looking for the live agent?** The [December 24 Ollama test](owner-setup.md#local-inference-results)
+> used the installed Qwen3 4B model with the application worker. Its five
+> synthetic scenarios are separate from the matched adapter study below.
+> The results cannot be combined into one accuracy figure.
+
 [Open the comparison](#inspect-the-results) · [Results table](#matched-validation-observations) · [Offline checks](#reproduce-the-checks-offline) · [Training recipe](experiments.md#rtx-3070-4-bit-pilot)
 
 The base Qwen3-4B model and its adapter made opposite mistakes on the

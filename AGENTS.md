@@ -60,9 +60,12 @@
 
 ## Handoff and local review workflow
 
-- Read the resume checkpoint in docs/implementation-status.md and the plan
+- Read [Resume here](docs/implementation-status.md#resume-here) and the plan
   in OPS_AGENT_BUILD_GUIDE.md first. Work on one authorized feature at a time.
   Stop for owner review before starting the next one.
+- For local AI questions, consult the [Ollama measurements](docs/owner-setup.md#local-inference-results).
+  Distinguish the scripted demo, opt-in live tests and archived QLoRA
+  validation. Keep overlapping cases and unsuccessful configurations visible.
 - End every completed task with a copy-ready Copilot review prompt tailored
   to the changes, checks and remaining risks. Request a read-only review
   with file and line references, a verdict and no Git writes.

@@ -1,9 +1,14 @@
 # Ops Agent | Architecture and implementation playbook
 **Engineering handoff • 13 December 2026 • Tezfai/ops-agent • version 1**
 
-> Local project plan. Read AGENTS.md and the [resume checkpoint](docs/implementation-status.md)
+> Local project plan. Read AGENTS.md and the [resume checkpoint](docs/implementation-status.md#resume-here)
 > first. Feature 10 (guide M9) completes the planned local handoff. Stop for owner review.
 > The owner handles all Git writes. Historical measurements below are separate from current verification.
+
+**24 December update.** The [live Ollama check](docs/owner-setup.md#local-inference-results)
+followed the ten planned features. The 2,048-token setting was session-only.
+The local default remains 1,024 and the repeatable demo still uses mock.
+Further benchmarking is a proposed follow-up awaiting owner direction.
 
 **Start the current product** with the [clean setup](README.md#operator-console)
 and [three-minute demo](docs/demo.md). See [architecture](docs/architecture.md)
@@ -440,7 +445,9 @@ when the evidence contradicts a negative answer or leaves several pairs.
 The approval policy checks refunds on both captures even after a correction
 reverses their order. The [checkpoint](docs/implementation-status.md)
 records the test boundary and suggested review units. The original plan
-ends here. Hosted Actions, live OIDC, live models and shared deployment
+ends here. The [24 December Ollama run](docs/owner-setup.md#local-inference-results)
+exercised the full workflow with Qwen3 4B on an RTX 3070 using a
+2,048-token cap. Hosted Actions, live OIDC, live OpenAI and shared deployment
 remain unverified. Any expansion or publication needs an owner decision.
 
 **Release decision on 22 December.** Keep the simulation local. The

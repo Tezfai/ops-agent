@@ -99,6 +99,18 @@ flowchart TD
 
 [Trace one request through the code](docs/architecture.md) · [Try an approval replay](docs/api.md#simulated-refund-workflow)
 
+## Live local inference
+
+See the [current project status](docs/implementation-status.md#resume-here)
+for the tested version, known limitations and remaining release checks.
+
+Qwen3 4B on an RTX 3070 proposed the correct CAD 29 payment in Edge.
+After reviewer approval, a second investigation returned no refund.
+A separate [five-case API check](docs/owner-setup.md#local-inference-results)
+matched all five expected outcomes with a median run time of **38.2 s**.
+These small synthetic checks used a 2,048-token cap. The default 1,024-token
+browser attempts timed out or truncated before a proposal.
+
 ## Evaluation catalog
 
 **Would you ship the model that passed 15 cases instead of five?**

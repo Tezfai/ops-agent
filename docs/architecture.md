@@ -214,6 +214,12 @@ disposable. They carry no identity, approval or recovery authority.
 
 ## What the evidence establishes
 
+The December 24 live browser run changed the provider and wait time in
+the test harness. It retained the same API, PostgreSQL worker, tool
+permissions and approval transaction. The two investigations each took
+two model calls. The reviewer action was a separate API request.
+See the [run measurements](owner-setup.md#local-inference-results).
+
 - [Browser checks](../web/console.spec.js) cover overlapping submissions
   by two contexts using the same local reviewer and recovery after a lost
   response. The [fresh rehearsal](../web/demo-check.mjs) compares the
@@ -230,6 +236,7 @@ disposable. They carry no identity, approval or recovery authority.
   adapter missed all five eligible validation cases and stays outside the
   investigation path.
 
-These checks cover synthetic local workflows. Live identity, deployed
-network boundaries, remote database recovery and live provider compatibility
-still need separate verification.
+The separate [local inference check](owner-setup.md#local-inference-results)
+used real Qwen3 4B inference on synthetic data. Routine tests still use
+fixtures. Live identity, deployed network boundaries, remote database
+recovery and hosted inference still need separate verification.

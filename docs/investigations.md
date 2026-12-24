@@ -213,6 +213,13 @@ requires the existing version, identity and approval idempotency checks.
 
 ## Provider calls
 
+**Live timing example.** The [December 24 API run](owner-setup.md#five-case-api-check)
+took 27.923–40.121 seconds per investigation. The earlier PowerShell
+example stops polling after 30 seconds. If still active, read the same
+status URL again. A client wait ending, `provider_timeout` and
+`provider_truncated` are distinct events. Only the last two indicate
+a failed or timed-out provider turn.
+
 The [owner checklist](owner-setup.md) covers setup. Use the persistent
 development launcher for optional providers. The temporary demo always
 selects the built-in scripted provider.

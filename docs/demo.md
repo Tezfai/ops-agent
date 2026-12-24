@@ -15,6 +15,12 @@ The first approval changes what the second investigation will see.
 
 ## Before the clock starts
 
+This tour uses the **scripted model**. For real local inference follow
+the [Ollama setup and results](owner-setup.md#local-inference-results)
+and select **Local model** in both cases. The three-minute estimate
+applies to the scripted tour. The two live investigations alone took
+about 103 seconds before counting time spent reviewing the evidence.
+
 After the [first build](../README.md#operator-console), start Docker Desktop
 and run `./scripts/dev.ps1 demo` at the repository root. Wait for the URL.
 Open [the local console](http://127.0.0.1:8000/console/) in a fresh tab.

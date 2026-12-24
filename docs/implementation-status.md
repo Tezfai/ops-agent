@@ -1,5 +1,45 @@
 # Implementation status
 
+## Resume here
+
+**24 December 2026 · Local Ollama testing complete · Awaiting owner review**
+
+The ten planned features and local hardening are complete. The latest
+task tested the real agent with Ollama. No new feature is in progress.
+Start here for questions about the current state. Older checkpoints
+describe what was known on their dates.
+
+| Question | Current answer |
+| --- | --- |
+| Which version ran? | Windows, `main` at `99a0de3`. At handoff the branch was one commit ahead of the local `origin/main` reference. The December 24 documentation edits are unstaged. Check `git status -sb` before relying on this snapshot. |
+| What runs by default? | `./scripts/dev.ps1 demo` and `demo-check` use a scripted model. The temporary live sessions ended and their databases were removed. No default or credential changed. |
+| What worked with real inference? | Ollama 0.40.25, Qwen3 4B Q4_K_M, RTX 3070, 2,048 output tokens per turn. Two Edge investigations and five API investigations completed in 14 calls. The API median was 38.201 s across five cases. |
+| What did the reviewer verify? | A simulated CAD 29 receipt survived reload. A separate API approval replay returned the original receipt. Each isolated workflow ended with one refund. |
+| What failed? | At 1,024 tokens the first browser attempt timed out and a warm retry truncated. Three experimental request variants failed on 11 of 12 runs. None shipped. |
+| What can we claim? | Five distinct synthetic scenarios passed at the selected setting. Two browser cases repeat scenarios. No general accuracy, throughput or production readiness estimate follows. |
+
+**Evidence to read next**
+
+1. [Live results, settings, failed attempts and timing](owner-setup.md#local-inference-results).
+   The checks used temporary harness changes. The repo contains the
+   observations and procedure, without a dedicated live benchmark runner.
+2. [Worker and tool boundaries](architecture.md) and [provider limits](investigations.md#provider-calls).
+   Follow `ops_agent/worker.py` → `providers.py` → `gateway.py` →
+   `policy.py` and `review.py`. Only a separate reviewer can approve.
+3. [Archived QLoRA comparison](evaluation.md). The tuned adapter remains
+   experimental. Its 20 validation cases and the live Ollama tests are
+   separate. Keep the reserved evaluation families untouched.
+4. [Earlier full local verification](#production-hardening-2026-12-22).
+   The 309 backend tests and 26 browser checks were not rerun on December 24.
+
+**Next safe action.** Answer the owner's questions or review the evidence.
+If the owner wants more measurement, propose a separately invoked local
+runner with repeated cold and warm trials, fixed synthetic inputs, model
+digest checks and all failures included. Keep ordinary verification offline
+from model services. Do not change defaults, run paid inference, publish
+or deploy without authorization. Hosted CI, live OIDC, live OpenAI and
+staging recovery remain unverified.
+
 Persistent progress record for `OPS_AGENT_BUILD_GUIDE.md` (version 1,
 13 December 2026). Update after every feature. If work is interrupted, recheck
 `git status` and follow the resume checkpoint within the current authorization.
@@ -15,7 +55,22 @@ Status labels: **verified** (tested in this checkout), **partial**, **missing**,
 - One feature at a time; stop after each feature for an explicit "continue".
 - `.env` is never read, printed or edited by the agent.
 
+## Live local inference check (2026-12-24)
+
+At `99a0de3` the [Ollama walkthrough](owner-setup.md#local-inference-results)
+passed both browser cases with the installed Qwen3 4B model on the RTX 3070
+at 2,048 tokens. The standard demo still uses mock inference. The stock
+1,024-token local setting was unreliable. No defaults, provider code,
+stored demo data or credentials changed. Review the additional cases and
+failure modes before recommending local inference beyond this demo.
+The separate API pass matched five of five synthetic outcomes with a
+38.201 s median. Same-key replay matched the sole refund. The two browser
+cases overlap with those scenarios. No hosted calls, training or held-out
+benchmarks were run. Next step is owner review before any runtime changes.
+
 ## Resume checkpoint (2026-12-22, post-handoff review)
+
+Historical checkpoint. See [Resume here](#resume-here) for the latest handoff.
 
 **Local hardening verified on Windows.** Feature 10 (guide M9) is the
 last planned feature. At the start of the public documentation review,
@@ -80,17 +135,17 @@ only when you need to keep data.
 
 ### Verification and limits
 
-The [current verification log](#production-hardening-2026-12-22) records
+The [December 22 verification log](#production-hardening-2026-12-22) records
 309 backend tests with zero skips, six scenarios, 26 Playwright checks,
 four rehearsal checks, four recovery drills and two shared-mode checks.
 Local Docker, PostgreSQL, FastAPI, the worker,
 TypeScript, Vite and Edge were exercised. Identity-provider and inference
-contracts used fixtures. The current run did not log in to an identity
+contracts used fixtures. That run did not log in to an identity
 provider, request inference, train, evaluate reserved families or provision
 a service. No real payment integration exists.
 
 **Still unverified** are hosted Actions, native Linux host setup, live
-OIDC and model compatibility, and staging deployment and recovery. This
+OIDC and hosted model compatibility, and staging deployment and recovery. This
 checkout has no staging or production readiness claim. The earlier
 Windows port restriction for the saved demo remains a separate issue.
 Temporary runs use dynamic database ports. Persistent startup on the

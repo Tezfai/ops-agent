@@ -66,6 +66,13 @@ The local API can be ready before the demo worker starts.
 
 ## Durable investigations
 
+To request an explicitly configured local model, send `{"provider":"local"}`
+to `POST /api/v1/cases/{case_id}/runs`. Read `GET /api/v1/runs/{run_id}`
+until terminal. Compare `provider`, `requested_model`, `requested_revision`,
+`observed_model` and `provider_calls`. A 202 response only confirms queue
+acceptance. Verify the decision and proposal separately. The standard
+demo selects mock. See [local configuration](owner-setup.md#local-model-with-ollama).
+
 Follow the [PowerShell walkthrough and API contract](investigations.md)
 to queue a case, restart the worker or reconnect to the result. The temporary demo starts its own
 worker. Use a separate worker terminal for the persistent setup. The default demo needs no model key. The analyst

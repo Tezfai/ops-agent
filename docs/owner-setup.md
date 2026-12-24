@@ -68,6 +68,90 @@ This consumes local compute, electricity, disk and download bandwidth.
 3. To disable, set `MODEL_PROVIDER=mock`, restart both processes and stop
    the model server if unused. Never expose a developer's Ollama port.
 
+### Local inference results
+
+[Current handoff](implementation-status.md#resume-here) · [API cases](#five-case-api-check) · [Configuration](#reproduce-the-setup) · [Failures](#what-failed)
+
+These are recorded development observations. The temporary harness was
+not added to CI. To compare future results, preserve the model digest,
+output cap, seed, reviewer sequence and whether the model was warm.
+
+On 24 December 2026, two separate Edge contexts exercised the analyst and
+reviewer workflow at commit `99a0de3`. The API and worker used a disposable
+PostgreSQL database and the installed Qwen3 model. Playwright performed
+the reviewer clicks. The model had no approval tool.
+
+| Browser case | Result | Queue to completion | Output tokens by turn |
+| --- | --- | ---: | ---: |
+| Four CAD 29 captures on three invoices | Proposed the later matching capture. Zero refunds before confirmation. | 55.496 s | 659 + 1,165 |
+| Same account after approval | No new proposal. The original refund remained the only ledger entry. | 47.232 s | 481 + 1,036 |
+
+The reviewer inspected the target and approved it. After reload, the
+receipt matched the ledger, and the audit identified the reviewer and
+proposal. Both cases together used **four local model calls**. Times
+measure run creation to completion in PostgreSQL, excluding reviewer time.
+One other local inference experiment started during the second browser
+case. These are individual observations on a shared GPU, not a latency
+benchmark or an estimate of model accuracy.
+
+#### Five-case API check
+
+A second disposable database exercised the same worker through the HTTP
+API with the 2,048-token setting. Each case listed the four payments.
+For the first three cases the test changed only the synthetic target
+payment as shown, restoring the seed values before the fourth case.
+
+| Fixture | Expected and observed outcome | Run time |
+| --- | --- | ---: |
+| Move later capture to a fourth invoice | No refund | 27.923 s |
+| Mark later payment failed on original invoice | No refund | 33.952 s |
+| Give later capture a different payment method | No refund | 40.061 s |
+| Restore the matching pair | Propose the correct later capture | 40.121 s |
+| Investigate again after reviewer approval | No additional proposal or refund | 38.201 s |
+
+All five matched the expected outcomes in this single pass. Median
+queue-to-completion time was **38.201 s** across ten local calls grouped
+into five investigations. The reviewer submitted the same key and version
+twice. Both responses matched the sole refund. The database ended with
+one proposal, one refund and one replay record.
+
+Across the browser and API checks there were seven runs and 14 local
+model calls at this setting. Two scenarios overlap. These synthetic
+development checks informed configuration selection. They are separate
+from the archived QLoRA comparison and cannot establish general accuracy.
+
+#### Reproduce the setup
+
+Use the local configuration above with `SMALL_MODEL=qwen3:4b`,
+`SMALL_MODEL_MAX_TOKENS=2048`, `LOCAL_RUN_SECONDS=180` and hosted calls
+disabled. Check the installed digest before setting the revision.
+Ollama 0.40.25 reported Q4_K_M, a 4,096-token context and 100% GPU placement
+on an 8 GiB RTX 3070. The recorded model digest was
+`359d7dd4bcdab3d86b87d73ac27966f4dbb9f5efdfcc75d34a8764a09474fae7`.
+
+Use an isolated fresh seed and follow the [tour](demo.md) selecting
+**Local model** for both cases. A previously approved payment changes the
+first result. Never reset saved data for a rehearsal. The recorded check
+adapted the temporary launcher and browser expectations in memory for
+the local provider and longer UI waits. The successful run used the
+existing worker, provider protocol, prompt, 60-second per-call limit
+and approval policy. Stock `demo` and `demo-check` intentionally force mock.
+
+#### What failed
+
+The initial 1,024-token browser attempt hit the provider timeout on the
+first call. A warm retry listed payments but hit the output limit on
+turn two. Neither produced a proposal. Both successful second turns
+above used more than 1,024 tokens. The model was already loaded when the
+2,048-token check ran, so the cap alone cannot explain the difference.
+
+Separate exploratory tests changed request settings in memory. Sending
+`reasoning_effort=none` or using a temporary native chat adapter with
+thinking disabled each yielded four malformed responses in four cases.
+A `/no_think` instruction with temperature zero yielded one correct
+negative case and three truncated responses. None of those variants
+shipped. No malformed or truncated attempt produced a refund.
+
 ## Hosted inference with OpenAI
 
 **Optional and billable.** Use the [project console](https://platform.openai.com/settings/organization/projects)

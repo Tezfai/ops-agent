@@ -192,6 +192,13 @@ to preserve the volume. The Linux host commands await a native Linux run.
 
 ## Read the signals
 
+The [Ollama timing sample](owner-setup.md#local-inference-results) measures
+`runs.finished_at - runs.created_at`. It includes queueing and worker
+processing, excludes human review, and differs from individual provider
+call duration and case resolution time. For a repeat, record model
+residency before starting, concurrent GPU work, output cap, terminal
+state and failed attempts. Keep cold starts separate from warm runs.
+
 Use `python -B -m scripts.operations` with the intended database environment
 or the Windows `metrics` command. The query runs in one read-only transaction
 with a five-second statement timeout. Restrict it to operators with database

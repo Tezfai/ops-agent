@@ -1,5 +1,11 @@
 # Experiment reference
 
+For the latest application-level evidence, start with the [live Ollama
+run](owner-setup.md#local-inference-results). It used the existing worker
+and an installed quantized model. No training or reserved evaluation
+was performed. The historical CLI and training commands below are
+unnecessary for repeating the browser workflow.
+
 [Local demo](../README.md) · [Observed results](evaluation.md) · [Ownership and costs](owner-setup.md)
 
 **Looking for the model results?** [Inspect the saved comparison](evaluation.md)
