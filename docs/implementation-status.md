@@ -11,23 +11,23 @@ progress. Older checkpoints describe what was known on their dates.
 | Question | Current answer |
 | --- | --- |
 | What was wrong? | With `gpt-4.1-mini`, protocol v2 got 57 of 160 unseen cases right. 58 runs failed as `malformed_response` because one request allowed both a tool call and a final answer. Fixtures never produced that reply. |
-| What changed? | Protocol `investigation-v3` in `providers.py` allows one kind of answer per turn, groups evidence by invoice and keeps database IDs on the server. Policy, gateway, review and schema are unchanged. |
-| What is the result? | The same model scored 160/160 on the same cases. `gpt-6-luna` also scored 160/160. Local Qwen3 4B scored 29/32. See the [live benchmark](live-benchmark.md) for limits. |
+| What changed? | Protocol `investigation-v3` in `providers.py` allows one kind of answer per turn, groups evidence by invoice and keeps database IDs on the server. The gateway also stops a proposal when another invoice in the account needs a person. Policy, review and schema are unchanged. |
+| What is the result? | On 300 messy accounts written after v3 was frozen, errors fell from 221 to 22 with the same model and to 2 with `gpt-6-luna`. After the gateway fix the system got 300/300 on new accounts. On single situations the same model scored 160/160 on the same cases. `gpt-6-luna` also scored 160/160. Local Qwen3 4B scored 29/32. See the [live benchmark](live-benchmark.md) for limits. |
 | What runs by default? | `demo` and `demo-check` still use the scripted model. `scripts.demo --provider openai --allow-billable` opts in to a real one. |
 | Which defaults changed? | `OPENAI_MODEL=gpt-6-luna`, because `gpt-4.1-mini` shuts down on 14 January 2027. `SMALL_MODEL_MAX_TOKENS=3072`. Local calls may take 75 seconds. |
-| Does hosted CI work? | Yes. GitHub Actions passed all backend, browser, demo and recovery steps on Linux for [`a97ca30`](https://github.com/Tezfai/ops-agent/actions/runs/51661024862). Older notes that call it unverified are historical. |
+| Does hosted CI work? | Yes. GitHub Actions passed all backend, browser, demo and recovery steps on Linux for [`05a89c9`](https://github.com/Tezfai/ops-agent/actions/runs/51672264295), which has protocol v3. Older notes that call it unverified are historical. |
 
 **Verification on this change**
 
-Run on Windows with local Docker. Only the last row used a paid model. The owner has not committed
-this change, so hosted CI has not run on it yet.
+Run on Windows with local Docker after the gateway change. The live launcher row predates it.
 
 | Gate | Result |
 | --- | --- |
-| `verify` | 326 backend tests passed, plus lint and the plain and mock scenarios |
-| `browser` | 26 Playwright checks passed. The first run failed because its fake local model still used the v2 reply format. The fixture now uses v3. |
+| `verify` | 335 backend tests passed, plus lint and the plain and mock scenarios |
+| `browser` | 26 Playwright checks passed. |
 | `demo-check` | Passed on a fresh database |
 | `recovery` | Four drills and the shared-mode checks passed in containers |
+| `safety_stress` | 869 improper refund requests and 35 false dismissals, none accepted. 1,000 simultaneous approvals gave 100 refunds for 100 proposals. |
 | Live launcher | One OpenAI case was proposed, approved twice with the same key and left one refund. A second investigation proposed nothing. |
 
 **Upgrade note.** Stop the API and worker together. A queued external run pinned

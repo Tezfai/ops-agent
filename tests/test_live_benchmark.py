@@ -6,9 +6,10 @@ from scripts import demo
 from scripts import live_benchmark as bench
 
 
-@pytest.mark.parametrize("split", ["dev", "final"])
-def test_labels_match_the_product_screening_rules(split):
-    for case in bench.scenarios(split, 12):
+@pytest.mark.parametrize("suite,count", [("families", 12), ("mixed", 100)])
+@pytest.mark.parametrize("split", ["dev", "final", "confirm"])
+def test_labels_match_the_product_screening_rules(split, suite, count):
+    for case in bench.scenarios(split, count, suite):
         ids, _ = bench.identifiers(split, case)
         result = assess_payments(bench.snapshot(split, case))
         target = str(ids[case.target]) if case.target is not None else None
@@ -20,7 +21,7 @@ def test_splits_are_reproducible_and_disjoint():
     assert bench.scenarios("dev", 3) == bench.scenarios("dev", 5)[:3 * len(bench.FAMILIES)]
     ids = {split: {i for case in bench.scenarios(split, 5) for i in bench.identifiers(split, case)[0]}
            for split in bench.SEEDS}
-    assert not ids["dev"] & ids["final"]
+    assert len(set().union(*ids.values())) == sum(map(len, ids.values()))
 
 
 def test_grading_judges_the_model_before_the_backend_corrects_it():

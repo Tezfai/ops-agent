@@ -106,17 +106,20 @@ The routine tests use fake model replies. A separate
 worker, policy and PostgreSQL on labelled synthetic cases. It exposed a
 protocol bug that 309 passing tests had missed.
 
-| 160 unseen cases, 16 families | Model correct | Wrong refund attempts |
+| 300 messy synthetic accounts neither version was tuned on | Correct | Errors |
 | --- | ---: | ---: |
-| `gpt-4.1-mini` before the fix | 57 (35.6%) | 21, all blocked by the backend |
-| `gpt-4.1-mini` after the fix | **160** | 0 |
-| `gpt-6-luna`, the new default | **160** at about USD 0.0002 per case | 0 |
+| Before the fix, `gpt-4.1-mini` | 26.3% | 221 |
+| After the fix, same model | 92.7% | 22 (**90% fewer**) |
+| After the fix, `gpt-6-luna` (new default) | **99.3%** | 2 (**99% fewer**) |
 
-A local Qwen3 4B on an 8 GB RTX 3070 got 29 of 32 unseen cases (90.6%) with
-no wrong refund attempts. Its three misses asked for a person unnecessarily.
+The test also exposed a backend gap. After closing it, the complete system was right
+on 300 of 300 new accounts, including one case where the backend caught the
+model's mistake. In a separate stress test, a rogue model made 869 improper refund
+requests and none got through. 1,000 simultaneous approvals of 100 proposals
+produced exactly 100 refunds.
 
-These are new instances of known families with fully specified rules. They do
-not predict accuracy on real disputes. See the [limits](docs/live-benchmark.md#what-this-does-not-show)
+All accounts are synthetic with fully specified rules. The scores do not
+predict accuracy on real disputes. See the [limits](docs/live-benchmark.md#what-this-does-not-show)
 and the [current project status](docs/implementation-status.md#resume-here).
 
 ## Evaluation catalog
@@ -143,7 +146,7 @@ the first build. On Windows, `browser` and `demo-check` require Edge.
 
 | PowerShell | Recorded result | What it exercises |
 | --- | --- | --- |
-| `./scripts/dev.ps1 verify` | 326 tests and six scenarios passed | Migrations, policy, competing approvals and provider contracts |
+| `./scripts/dev.ps1 verify` | 335 tests and six scenarios passed | Migrations, policy, competing approvals and provider contracts |
 | `./scripts/dev.ps1 browser` | 26 Playwright checks passed | TypeScript build, sessions, stale evidence, overlapping requests and lost responses |
 | `./scripts/dev.ps1 demo-check` | Four checks passed | Separate browser contexts, one receipt after reload, second case and model comparison |
 | `./scripts/dev.ps1 recovery` | Four recovery drills and two shared-mode checks passed | Worker crash, replay, outage, restore, service permissions and alerts |

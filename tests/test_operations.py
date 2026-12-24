@@ -2,10 +2,12 @@ import json
 import logging
 import os
 import uuid
+from typing import get_args
 
 import pytest
 
 from ops_agent import telemetry
+from ops_agent.gateway import Clarification
 from ops_agent.runtime_access import grants
 from scripts import local_checks, operations
 
@@ -17,6 +19,10 @@ def test_grants_require_separate_roles_and_never_provision():
     sql = grants("api_role", "worker_role")
     assert sql.startswith("BEGIN;") and sql.endswith("COMMIT;")
     assert "CREATE" not in sql and "GRANT ALL" not in sql
+
+
+def test_every_clarification_reason_is_named_in_logs():
+    assert set(get_args(Clarification)) <= telemetry._REASONS
 
 
 def test_worker_alerts_on_changes_and_recovers(monkeypatch, capsys):

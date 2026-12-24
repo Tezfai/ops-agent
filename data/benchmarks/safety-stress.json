@@ -1,0 +1,29 @@
+{
+ "version": 1,
+ "date": "2026-12-24",
+ "decision_code_sha256": "c0479e11a31cc2c91f0fe4b7d2c6c9bee7be2765c592a0f16d83803394c62eb3",
+ "rogue_model": {
+  "accounts": 125,
+  "wrong_refund_attempts": 869,
+  "wrong_proposals_saved": 0,
+  "outcomes": {
+   "policy_refused": 664,
+   "clarify": 205
+  },
+  "real_duplicates_dismissed": 35,
+  "dismissals_accepted": 0,
+  "refunds_without_review": 0
+ },
+ "approval_race": {
+  "proposals": 100,
+  "simultaneous_requests": 1000,
+  "refunds": 100,
+  "duplicate_refunds": 0,
+  "rounds_with_different_receipts": 0,
+  "statuses": {
+   "competing_200": 50,
+   "competing_409": 450,
+   "retry_200": 500
+  }
+ }
+}

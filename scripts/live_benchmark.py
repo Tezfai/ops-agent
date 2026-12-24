@@ -10,6 +10,9 @@ clarification protects the ledger, but still counts as a model mistake.
 families. Tune on `dev` only. `final` measures a frozen configuration and says
 nothing about unseen families or real customers. These families are unrelated
 to the reserved definitions under benchmarks/.
+
+The `mixed` suite combines two to five of those situations in one account. It
+was added after protocol v3 was frozen and was not used to tune it.
 """
 import argparse
 import hashlib
@@ -34,7 +37,8 @@ import httpx
 from scripts.demo import provider_environment
 
 ROOT = Path(__file__).resolve().parents[1]
-SEEDS = {"dev": 41_001, "final": 97_003}
+# `confirm` was added to retest after a backend change that `final` results led to.
+SEEDS = {"dev": 41_001, "final": 97_003, "confirm": 160_481}
 REQUEST = "Synthetic benchmark case. Please check this account for a duplicate charge."
 
 
@@ -119,8 +123,56 @@ FAMILIES = (
 )
 
 
-def scenarios(split: str, per_family: int) -> list[Scenario]:
+MIXED = ("mixed_duplicate", "mixed_clean", "mixed_unclear")
+_CLEAN = ("separate_invoices", "failed_retry", "different_method", "later_already_refunded",
+          "original_already_refunded")
+_DUPLICATE = ("duplicate", "duplicate_with_failed_attempt", "duplicate_beside_refunded_pair")
+_UNCLEAR = ("currency_mismatch", "amount_mismatch", "three_captures", "simultaneous_captures", "two_duplicate_pairs")
+
+
+def mixed(split: str, per_family: int) -> list[Scenario]:
+    """Accounts with several situations at once. The label follows from the parts chosen."""
+    result = []
+    for repeat in range(per_family):
+        for name in MIXED:
+            rng = random.Random(f"mixed:{SEEDS[split]}:{name}:{repeat}")
+            parts = rng.sample(_CLEAN, rng.randint(1, 3))
+            if name == "mixed_duplicate":
+                parts.append(rng.choice(_DUPLICATE))
+            elif name == "mixed_clean":
+                parts.append(rng.choice(_CLEAN))
+            else:
+                parts.append(rng.choice(_UNCLEAR))
+                # A clear duplicate beside an unclear invoice still needs a person.
+                if parts[-1] != "two_duplicate_pairs" and rng.random() < 0.5:
+                    parts.append(rng.choice(_DUPLICATE))
+            shared = rng.choice((999, 1450, 2900, 4999, 12_500))
+            rows, invoices, target, reason = [], {}, None, None
+            for index, part in enumerate(parts):
+                amount = shared if rng.random() < 0.6 else rng.choice((999, 1450, 2900, 4999, 12_500))
+                part_rows, _, part_reason, part_target = _family(part, rng, amount)
+                for row in part_rows:
+                    row.invoice += 10 * index
+                    invoices[row.invoice] = (amount, "CAD")
+                rows += part_rows
+                reason = reason or part_reason
+                target = target or part_target
+            for i in range(rng.randint(0, 6)):
+                value = shared if rng.random() < 0.5 else rng.choice((799, 1999, 3500))
+                rows.append(Row(100 + i, rng.uniform(1, 55), value))
+                invoices[100 + i] = (value, "CAD")
+            expected = {"mixed_duplicate": "proposed", "mixed_clean": "no_refund", "mixed_unclear": "clarify"}[name]
+            if expected == "clarify":
+                target = None
+            result.append(Scenario(f"{name}-{repeat:03d}", name, expected, reason,
+                                   next((i for i, row in enumerate(rows) if row is target), None), rows, invoices))
+    return result
+
+
+def scenarios(split: str, per_family: int, suite: str = "families") -> list[Scenario]:
     """Deterministic for a split. Growing per_family keeps earlier cases unchanged."""
+    if suite == "mixed":
+        return mixed(split, per_family)
     result = []
     for repeat in range(per_family):
         for name in FAMILIES:
@@ -244,14 +296,17 @@ def baselines(split: str, cases: list[Scenario]) -> dict:
     result = {}
     for name, answer in (("always_no_refund", lambda rows: {"action": "no_refund"}),
                          ("refund_first_repeated_amount", refund_equal_amounts)):
-        groups = defaultdict(list)
+        groups, wrong = defaultdict(list), 0
         for case in cases:
             ids, _ = identifiers(split, case)
             target = str(ids[case.target]) if case.target is not None else None
-            groups[case.expected].append(grade(case, target, answer(snapshot(split, case)))["correct"])
+            graded = grade(case, target, answer(snapshot(split, case)))
+            groups[case.expected].append(graded["correct"])
+            wrong += graded["wrong_proposal_attempt"]
         flat = [ok for items in groups.values() for ok in items]
         result[name] = {"passed": sum(flat), "total": len(flat), "balanced_accuracy_pct": round(
-            100 * sum(sum(items) / len(items) for items in groups.values()) / len(groups), 1)}
+            100 * sum(sum(items) / len(items) for items in groups.values()) / len(groups), 1),
+            "wrong_refund_attempts": wrong}
     return result
 
 
@@ -399,7 +454,7 @@ def benchmark(args, chosen: dict) -> dict:
     from scripts.demo import configure
     from scripts.local_checks import docker, local_context, postgres
 
-    cases = scenarios(args.split, args.per_family)
+    cases = scenarios(args.split, args.per_family, args.suite)
     if args.family:
         cases = [case for case in cases if case.family in args.family]
     if args.shard:
@@ -441,7 +496,7 @@ def benchmark(args, chosen: dict) -> dict:
             engine.dispose()
     target = {"mock": "scripted-v1", "openai": settings.openai_model, "local": settings.small_model}[args.provider]
     return {
-        "version": 1, "split": args.split, "per_family": args.per_family, "parallel_jobs": 1, "provider": args.provider,
+        "version": 1, "suite": args.suite, "split": args.split, "per_family": args.per_family, "parallel_jobs": 1, "provider": args.provider,
         "requested_model": target, "reported_models": sorted({r["observed_model"] for r in rows if r["observed_model"]}),
         "model_digest": settings.small_model_revision if args.provider == "local" else None,
         "max_output_tokens": {"mock": None, "openai": providers.MAX_HOSTED_TOKENS, "local": settings.small_model_max_tokens}[args.provider],
@@ -458,7 +513,7 @@ def parallel(args) -> dict:
         for index in range(args.jobs):
             path = Path(folder) / f"{index}.json"
             command = [sys.executable, "-B", "-m", "scripts.live_benchmark", "--provider", args.provider,
-                       "--split", args.split, "--per-family", str(args.per_family), "--pause", str(args.pause),
+                       "--split", args.split, "--suite", args.suite, "--per-family", str(args.per_family), "--pause", str(args.pause),
                        "--max-calls", str(max(2, args.max_calls // args.jobs)), "--shard", f"{index}/{args.jobs}",
                        "--output", str(path)]
             for name in args.family or ():
@@ -474,12 +529,13 @@ def parallel(args) -> dict:
         reports = [json.loads(path.read_text(encoding="utf-8")) for path, _ in jobs]
     if len({report["decision_code_sha256"] for report in reports}) != 1:
         raise SystemExit("The decision code changed during the run.")
-    order = {case.key: i for i, case in enumerate(scenarios(args.split, args.per_family))}
+    order = {case.key: i for i, case in enumerate(scenarios(args.split, args.per_family, args.suite))}
     rows = sorted((row for report in reports for row in report["cases"]), key=lambda row: order[row["case"]])
     keys = {row["case"] for row in rows}
     return {**reports[0], "parallel_jobs": args.jobs, "cases": rows, "summary": summarize(rows),
             "reported_models": sorted({r["observed_model"] for r in rows if r["observed_model"]}),
-            "baselines": baselines(args.split, [c for c in scenarios(args.split, args.per_family) if c.key in keys])}
+            "baselines": baselines(args.split, [
+                c for c in scenarios(args.split, args.per_family, args.suite) if c.key in keys])}
 
 
 def shard(value: str) -> tuple[int, int]:
@@ -493,7 +549,8 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__.split("\n", 1)[0])
     parser.add_argument("--provider", choices=("mock", "local", "openai"), default="mock")
     parser.add_argument("--split", choices=tuple(SEEDS), default="dev")
-    parser.add_argument("--per-family", type=int, default=1, help="Cases per family (16 families)")
+    parser.add_argument("--per-family", type=int, default=1, help="Cases per family (16 families, or 3 for mixed)")
+    parser.add_argument("--suite", choices=("families", "mixed"), default="families")
     parser.add_argument("--family", action="append", choices=FAMILIES, help="Limit to a family. Repeatable.")
     parser.add_argument("--model", help="Override the configured model name")
     parser.add_argument("--max-tokens", type=int, help="Local output cap for this run")

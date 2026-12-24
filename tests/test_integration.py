@@ -1908,6 +1908,38 @@ def test_external_provider_cannot_select_between_duplicate_pairs(database, clien
     assert pending_count(engine) == refund_count(engine) == 0
 
 
+@pytest.mark.parametrize("problem,reason", [
+    ("currency", "currency_mismatch"), ("amount", "amount_mismatch"), ("three", "multiple_captures"),
+    ("failed", None),
+])
+def test_proposal_cannot_hide_an_unclear_charge_on_another_invoice(database, client, monkeypatch, problem, reason):
+    engine, _ = database
+    config = configure_provider(monkeypatch, "local")
+    if problem == "three":
+        for day in (5, 6):
+            add_capture(engine, f"extra-{day}", day, invoice="legitimate-invoice-a")
+    else:
+        with Session(engine) as session, session.begin():
+            other = session.get_one(Payment, demo_id("legitimate-payment-b"))
+            if problem == "currency":
+                other.currency = "USD"
+            elif problem == "amount":
+                other.amount_cents += 100
+            else:
+                other.status = "failed"
+    _, url = provider_case(client, "local")
+    target = str(demo_id("duplicate-payment"))
+    responses = iter([
+        wire_reply("local", "list_payments"),
+        wire_reply("local", "propose_refund", json.dumps({"payment_id": target}), identifier="second"),
+    ])
+    assert worker.work_once(engine, config, transport=httpx.MockTransport(lambda _: next(responses)))
+    run = client.get(url).json()
+    assert (run["decision"], run["decision_reason"]) == ("clarify" if reason else "proposed", reason)
+    assert run["events"][-1]["outcome"] == ("blocked" if reason else "created")
+    assert pending_count(engine) == (0 if reason else 1) and refund_count(engine) == 0
+
+
 def test_shared_revocation_during_inference_discards_response(database, shared, monkeypatch):
     engine, _ = database
     analyst, reviewer = shared("a"), shared("r")

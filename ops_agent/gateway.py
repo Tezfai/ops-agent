@@ -161,10 +161,14 @@ def reconcile_evidence(session: Session, item: Case, run: Run, actor: Actor, pre
     if target_invoice and not changed:
         # The provider saw no ticket text that could disambiguate two eligible pairs.
         # Keep stale review links below, but never choose a pair on the analyst's behalf.
-        if assess_payments(listed).reason != "multiple_candidates":
-            # Ordinary proposals still undergo policy and pending reuse checks under these locks.
-            return None
-        reason = "multiple_candidates"
+        reason = assess_payments(listed).reason
+        if reason != "multiple_candidates":
+            # An unclear charge on another invoice still needs a person, so do not let this proposal hide it.
+            # Problems on the target's own invoice go to policy, with the pending reuse checks, under these locks.
+            others = [payment for payment in listed if payment["invoice_id"] != str(target_invoice)]
+            reason = assess_payments(others).reason if others else None
+            if reason is None:
+                return None
 
     # Without a target, only invoices with a pair in this run are relevant.
     # Do not pick an arbitrary pending proposal for the customer.

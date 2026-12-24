@@ -12,11 +12,11 @@ logger = logging.getLogger("ops_agent.operations")
 PROVIDERS = ("mock", "openai", "local")
 _seen: set[str] = set()
 _REASONS = frozenset(MESSAGES) | frozenset("""
-access_revoked active_run authentication_required body_too_large capability_denied csrf_required
+access_revoked active_run amount_mismatch authentication_required body_too_large capability_denied capture_order_unknown csrf_required currency_mismatch
 database_unavailable database_wait deadline_exceeded evidence_changed existing_proposal_stale
 hosted_opt_in_required idempotency_key_required idempotency_key_reused incomplete_evidence
 invalid_request lease_lost local_demo_loopback_only malformed_arguments malformed_response
-membership_required missing_evidence multiple_candidates not_found origin_denied payment_not_listed pending_review
+membership_required missing_evidence multiple_candidates multiple_captures not_found origin_denied payment_not_listed pending_review
 policy_refused proposal_initiator_unknown proposal_not_pending proposal_requires_fresh_review
 proposal_stale proposal_still_valid proposal_version_mismatch provider_budget_exhausted
 provider_config_changed provider_disabled provider_error provider_failure provider_incomplete

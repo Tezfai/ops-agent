@@ -66,7 +66,8 @@
 - For model questions, start with the [live benchmark](docs/live-benchmark.md).
   Never run it in CI. Tune on `dev` only, report `final` for frozen code, and
   keep model mistakes visible even when the backend blocks them. Paid runs
-  need the owner's approval and `--allow-billable`.
+  need the owner's approval and `--allow-billable`. After changing the gateway,
+  policy or approvals, also run the free `python -B -m scripts.safety_stress`.
 - For earlier local AI results, consult the [Ollama measurements](docs/owner-setup.md#local-inference-results).
   Distinguish the scripted demo, opt-in live tests and archived QLoRA
   validation. Keep overlapping cases and unsuccessful configurations visible.

@@ -122,6 +122,7 @@ The [worker](../ops_agent/worker.py) then locks and rereads the evidence.
 | No refund | One clear unrefunded duplicate pair | `clarify` with `possible_duplicate` |
 | No refund | Empty list or ambiguous captures | `clarify` with the evidence reason |
 | Propose one payment | Two clear pairs, no way to choose between them | Blocked tool call and `clarify` with `multiple_candidates` |
+| Propose one payment | A clear pair, but another invoice is ambiguous | Blocked tool call and `clarify` with that invoice's reason |
 | Propose one payment | One unchanged pair | Backend policy checks the target and creates or reuses a pending proposal only when eligible |
 
 Changed evidence and stale proposals take precedence. The outcome check

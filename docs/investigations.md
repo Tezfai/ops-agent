@@ -208,7 +208,7 @@ requires the existing version, identity and approval idempotency checks.
 | clarify | Inspect decision_reason. Compare invoice amount and currency for amount_mismatch or currency_mismatch. Check capture times or ask which charge is disputed for ambiguous evidence. For evidence_changed, resolve any linked blocker first, then start a fresh investigation. |
 | existing_proposal_stale | An existing pending proposal needs human review even when the model no longer finds a duplicate. Read blocking_proposal_id and stale_reason. |
 | multiple_pending_reviews | Multiple stale proposals match the listed evidence. No single link is inferred. Use the scoped pending queue to inspect them; the case needs information, not automatic resolution. |
-| policy_refused | The backend refused a proposal on current evidence. Check the tool reason. A blocked attempt due to changed evidence or multiple candidates can instead end in clarification. |
+| policy_refused | The backend refused a proposal on current evidence. Check the tool reason. A blocked attempt due to changed evidence, multiple candidates or an unclear charge on another invoice can instead end in clarification. |
 | Other error or timeout | Incomplete investigation. Never display it as a successful negative decision. |
 
 ## Provider calls
