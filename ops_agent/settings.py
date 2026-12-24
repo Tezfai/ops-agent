@@ -53,10 +53,10 @@ DEFAULTS = {
     "AUTH_MODE": "local_demo",
     "MODEL_PROVIDER": "mock",
     "ALLOW_HOSTED_CALLS": "false",
-    "OPENAI_MODEL": "gpt-4.1-mini",
+    "OPENAI_MODEL": "gpt-6-luna",
     "SMALL_MODEL_BASE_URL": "http://127.0.0.1:11434/v1",
     "SMALL_MODEL": "qwen3:4b",
-    "SMALL_MODEL_MAX_TOKENS": "1024",
+    "SMALL_MODEL_MAX_TOKENS": "3072",
 }
 
 

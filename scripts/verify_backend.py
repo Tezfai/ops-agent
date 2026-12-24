@@ -13,7 +13,7 @@ TESTS: tuple[str, ...] = (
     "tests/test_health.py", "tests/test_settings.py", "tests/test_agent.py",
     "tests/test_local_model.py", "tests/test_integration.py",
     "tests/test_sft_dataset.py", "tests/test_sft_v11.py", "tests/test_evaluations.py",
-    "tests/test_operations.py",
+    "tests/test_operations.py", "tests/test_live_benchmark.py",
 )
 
 

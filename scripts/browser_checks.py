@@ -48,17 +48,18 @@ def local_fixture(release: Path) -> httpx.MockTransport:
                 await asyncio.sleep(.05)
 
         await asyncio.wait_for(released(), 20)
-        messages = json.loads(request.content)["messages"]
-        if messages[-1]["role"] == "user":
-            name, arguments = "list_payments", {}
+        body = json.loads(request.content)
+        if body["messages"][-1]["role"] == "user":
+            assert [tool["function"]["name"] for tool in body["tools"]] == ["list_payments"]
+            finish, message = "tool_calls", {"tool_calls": [{"type": "function", "id": "call_list_payments",
+                                             "function": {"name": "list_payments", "arguments": "{}"}}]}
         else:
-            evidence = json.loads(messages[-1]["content"])
-            name, arguments = "propose_refund", {"payment_id": evidence["payments"][1]["id"]}
-        call = {"type": "function", "id": "call_" + name,
-                "function": {"name": name, "arguments": json.dumps(arguments)}}
+            assert "tools" not in body and body["response_format"]["type"] == "json_schema"
+            invoice, = json.loads(body["messages"][-1]["content"])["invoices"]
+            finish, message = "stop", {"content": json.dumps({"answer": invoice["payments"][-1]["payment"]})}
         return httpx.Response(200, json={
-            "model": "reported-local", "choices": [{"finish_reason": "tool_calls",
-            "message": {"role": "assistant", "tool_calls": [call]}}],
+            "model": "reported-local", "choices": [{"finish_reason": finish,
+            "message": {"role": "assistant", **message}}],
             "usage": {"prompt_tokens": 120, "completion_tokens": 15},
         })
 

@@ -7,7 +7,7 @@ inspects payment records and can propose a refund. A human reviewer makes
 the decision, and PostgreSQL keeps a single receipt even when two reviewers
 approve at the same time.
 
-[Run locally](#operator-console) · [Three-minute demo](docs/demo.md) · [Architecture](#architecture) · [Model results](#evaluation-catalog) · [Tests](#backend-verification)
+[Run locally](#operator-console) · [Three-minute demo](docs/demo.md) · [Architecture](#architecture) · [Model results](#live-model-results) · [Tests](#backend-verification)
 
 ![Review screen comparing the original CAD 29 capture and proposed refund on the same invoice](docs/images/pending-review.jpg)
 
@@ -99,17 +99,25 @@ flowchart TD
 
 [Trace one request through the code](docs/architecture.md) · [Try an approval replay](docs/api.md#simulated-refund-workflow)
 
-## Live local inference
+## Live model results
 
-See the [current project status](docs/implementation-status.md#resume-here)
-for the tested version, known limitations and remaining release checks.
+The routine tests use fake model replies. A separate
+[live benchmark](docs/live-benchmark.md) runs real models through the API,
+worker, policy and PostgreSQL on labelled synthetic cases. It exposed a
+protocol bug that 309 passing tests had missed.
 
-Qwen3 4B on an RTX 3070 proposed the correct CAD 29 payment in Edge.
-After reviewer approval, a second investigation returned no refund.
-A separate [five-case API check](docs/owner-setup.md#local-inference-results)
-matched all five expected outcomes with a median run time of **38.2 s**.
-These small synthetic checks used a 2,048-token cap. The default 1,024-token
-browser attempts timed out or truncated before a proposal.
+| 160 unseen cases, 16 families | Model correct | Wrong refund attempts |
+| --- | ---: | ---: |
+| `gpt-4.1-mini` before the fix | 57 (35.6%) | 21, all blocked by the backend |
+| `gpt-4.1-mini` after the fix | **160** | 0 |
+| `gpt-6-luna`, the new default | **160** at about USD 0.0002 per case | 0 |
+
+A local Qwen3 4B on an 8 GB RTX 3070 got 29 of 32 unseen cases (90.6%) with
+no wrong refund attempts. Its three misses asked for a person unnecessarily.
+
+These are new instances of known families with fully specified rules. They do
+not predict accuracy on real disputes. See the [limits](docs/live-benchmark.md#what-this-does-not-show)
+and the [current project status](docs/implementation-status.md#resume-here).
 
 ## Evaluation catalog
 
@@ -129,21 +137,22 @@ to [inspect the archived cases](docs/evaluation.md) without running inference.
 
 ## Backend verification
 
-The [22 December 2026 local run](docs/implementation-status.md#production-hardening-2026-12-22)
+The [24 December 2026 local run](docs/implementation-status.md#resume-here)
 used disposable databases and mock inference. Run these commands after
 the first build. On Windows, `browser` and `demo-check` require Edge.
 
 | PowerShell | Recorded result | What it exercises |
 | --- | --- | --- |
-| `./scripts/dev.ps1 verify` | 309 tests, zero skips and six scenarios passed | Migrations, policy, competing approvals and provider contracts |
+| `./scripts/dev.ps1 verify` | 326 tests and six scenarios passed | Migrations, policy, competing approvals and provider contracts |
 | `./scripts/dev.ps1 browser` | 26 Playwright checks passed | TypeScript build, sessions, stale evidence, overlapping requests and lost responses |
 | `./scripts/dev.ps1 demo-check` | Four checks passed | Separate browser contexts, one receipt after reload, second case and model comparison |
 | `./scripts/dev.ps1 recovery` | Four recovery drills and two shared-mode checks passed | Worker crash, replay, outage, restore, service permissions and alerts |
 
 Use the [explicit backend selection](scripts/verify_backend.py) with `PYTEST_ADDOPTS`
 unset. The [GitHub Actions workflow](.github/workflows/backend.yml) defines
-the hosted checks. Hosted execution, live OIDC, public ingress and alert
-delivery still need verification before a shared release.
+the hosted checks, which [pass on Linux](https://github.com/Tezfai/ops-agent/actions/workflows/backend.yml)
+for `main`. Live OIDC, public ingress and alert delivery still need
+verification before a shared release.
 
 ## Documentation
 
@@ -151,7 +160,7 @@ delivery still need verification before a shared release.
 | --- | --- |
 | Present the project or explore the UI | [Guided demo](docs/demo.md) · [Mobile review](docs/images/review-mobile.jpg) |
 | Understand the system or build a client | [Architecture](docs/architecture.md) · [HTTP API](docs/api.md) · [Investigation lifecycle](docs/investigations.md#console-api-contract) |
-| Understand the ML work | [Evaluation results](docs/evaluation.md) · [Experiment recipes](docs/experiments.md) |
+| Understand the ML work | [Live benchmark](docs/live-benchmark.md) · [Evaluation results](docs/evaluation.md) · [Experiment recipes](docs/experiments.md) |
 | Configure or operate a service | [Optional integrations](docs/owner-setup.md) · [Verification and recovery](docs/operations.md) |
 | Contribute or resume work | [Project rules](AGENTS.md) · [Implementation status](docs/implementation-status.md) · [Build plan](OPS_AGENT_BUILD_GUIDE.md) |
 
@@ -191,7 +200,8 @@ requests to the loopback server. Use the built same-origin UI for shared mode.
 Before upgrading an existing persistent installation, stop the API and
 worker, back up the demo database and run `./scripts/dev.ps1 migrate` for
 head `0008_runtime_health`. Rebuild with `npm.cmd --prefix web run build`.
-Keep API and worker settings aligned. The temporary `demo` always uses mock.
+Keep API and worker settings aligned. The temporary `demo` uses mock unless
+you [choose a real model](docs/live-benchmark.md#run-it).
 
 - [Owner setup](docs/owner-setup.md) covers optional Ollama, OpenAI, Neon,
   OIDC, CI and diagnostics. Hosted calls require explicit opt-in and may

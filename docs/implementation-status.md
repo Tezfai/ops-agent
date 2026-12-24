@@ -2,43 +2,48 @@
 
 ## Resume here
 
-**24 December 2026 · Local Ollama testing complete · Awaiting owner review**
+**24 December 2026 · Live benchmark, provider protocol fix and new hosted default**
 
-The ten planned features and local hardening are complete. The latest
-task tested the real agent with Ollama. No new feature is in progress.
-Start here for questions about the current state. Older checkpoints
-describe what was known on their dates.
+The ten planned features and local hardening are complete. The latest task
+measured the real agent, found a protocol bug and fixed it. No new feature is in
+progress. Older checkpoints describe what was known on their dates.
 
 | Question | Current answer |
 | --- | --- |
-| Which version ran? | Windows, `main` at `99a0de3`. At handoff the branch was one commit ahead of the local `origin/main` reference. The December 24 documentation edits are unstaged. Check `git status -sb` before relying on this snapshot. |
-| What runs by default? | `./scripts/dev.ps1 demo` and `demo-check` use a scripted model. The temporary live sessions ended and their databases were removed. No default or credential changed. |
-| What worked with real inference? | Ollama 0.40.25, Qwen3 4B Q4_K_M, RTX 3070, 2,048 output tokens per turn. Two Edge investigations and five API investigations completed in 14 calls. The API median was 38.201 s across five cases. |
-| What did the reviewer verify? | A simulated CAD 29 receipt survived reload. A separate API approval replay returned the original receipt. Each isolated workflow ended with one refund. |
-| What failed? | At 1,024 tokens the first browser attempt timed out and a warm retry truncated. Three experimental request variants failed on 11 of 12 runs. None shipped. |
-| What can we claim? | Five distinct synthetic scenarios passed at the selected setting. Two browser cases repeat scenarios. No general accuracy, throughput or production readiness estimate follows. |
+| What was wrong? | With `gpt-4.1-mini`, protocol v2 got 57 of 160 unseen cases right. 58 runs failed as `malformed_response` because one request allowed both a tool call and a final answer. Fixtures never produced that reply. |
+| What changed? | Protocol `investigation-v3` in `providers.py` allows one kind of answer per turn, groups evidence by invoice and keeps database IDs on the server. Policy, gateway, review and schema are unchanged. |
+| What is the result? | The same model scored 160/160 on the same cases. `gpt-6-luna` also scored 160/160. Local Qwen3 4B scored 29/32. See the [live benchmark](live-benchmark.md) for limits. |
+| What runs by default? | `demo` and `demo-check` still use the scripted model. `scripts.demo --provider openai --allow-billable` opts in to a real one. |
+| Which defaults changed? | `OPENAI_MODEL=gpt-6-luna`, because `gpt-4.1-mini` shuts down on 14 January 2027. `SMALL_MODEL_MAX_TOKENS=3072`. Local calls may take 75 seconds. |
+| Does hosted CI work? | Yes. GitHub Actions passed all backend, browser, demo and recovery steps on Linux for [`a97ca30`](https://github.com/Tezfai/ops-agent/actions/runs/51661024862). Older notes that call it unverified are historical. |
 
-**Evidence to read next**
+**Verification on this change**
 
-1. [Live results, settings, failed attempts and timing](owner-setup.md#local-inference-results).
-   The checks used temporary harness changes. The repo contains the
-   observations and procedure, without a dedicated live benchmark runner.
-2. [Worker and tool boundaries](architecture.md) and [provider limits](investigations.md#provider-calls).
-   Follow `ops_agent/worker.py` → `providers.py` → `gateway.py` →
-   `policy.py` and `review.py`. Only a separate reviewer can approve.
-3. [Archived QLoRA comparison](evaluation.md). The tuned adapter remains
-   experimental. Its 20 validation cases and the live Ollama tests are
-   separate. Keep the reserved evaluation families untouched.
-4. [Earlier full local verification](#production-hardening-2026-12-22).
-   The 309 backend tests and 26 browser checks were not rerun on December 24.
+Run on Windows with local Docker. Only the last row used a paid model. The owner has not committed
+this change, so hosted CI has not run on it yet.
 
-**Next safe action.** Answer the owner's questions or review the evidence.
-If the owner wants more measurement, propose a separately invoked local
-runner with repeated cold and warm trials, fixed synthetic inputs, model
-digest checks and all failures included. Keep ordinary verification offline
-from model services. Do not change defaults, run paid inference, publish
-or deploy without authorization. Hosted CI, live OIDC, live OpenAI and
-staging recovery remain unverified.
+| Gate | Result |
+| --- | --- |
+| `verify` | 326 backend tests passed, plus lint and the plain and mock scenarios |
+| `browser` | 26 Playwright checks passed. The first run failed because its fake local model still used the v2 reply format. The fixture now uses v3. |
+| `demo-check` | Passed on a fresh database |
+| `recovery` | Four drills and the shared-mode checks passed in containers |
+| Live launcher | One OpenAI case was proposed, approved twice with the same key and left one refund. A second investigation proposed nothing. |
+
+**Upgrade note.** Stop the API and worker together. A queued external run pinned
+to v2 stops with `provider_config_changed` and can be investigated again.
+
+**Open items**
+
+- Qwen3 4B still misses some cases. A stronger local model needs an
+  owner-approved download.
+- The rules are fully specified and the model never sees the customer's message,
+  so fixed code could solve these cases. Letting the model read that message
+  changes what data leaves the server and needs an owner decision.
+- Live OIDC, a public certificate, alert delivery, load and a staging restore are
+  still unverified. This is not production ready.
+
+**Next safe action.** Review this change, then decide on the open items.
 
 Persistent progress record for `OPS_AGENT_BUILD_GUIDE.md` (version 1,
 13 December 2026). Update after every feature. If work is interrupted, recheck
@@ -56,6 +61,8 @@ Status labels: **verified** (tested in this checkout), **partial**, **missing**,
 - `.env` is never read, printed or edited by the agent.
 
 ## Live local inference check (2026-12-24)
+
+Historical. Protocol v3 in [Resume here](#resume-here) replaced this setup.
 
 At `99a0de3` the [Ollama walkthrough](owner-setup.md#local-inference-results)
 passed both browser cases with the installed Qwen3 4B model on the RTX 3070
@@ -561,14 +568,14 @@ together. Neither agent has an approval tool (`agent.py` TOOLS;
 | §6 Idempotency-Key, expected_version, reviewer identity | verified | Live role and workspace checked before key replay. Revoked reviewers receive 403, including through aliases. |
 | §6 Workspace / tenant scoping | verified | `Customer.workspace_id`, membership and SQL predicates on every existing business route. Scoped case, activity, enqueue and run status routes tested. |
 | §7 `/api/v1/*` contract, error envelope, health | partial | `/me`, payments, proposals, review and refunds under `/api/v1`; same handlers as legacy paths. Public health. Typed case/run responses, scoped activity and opt-in proposal pagination. Final error envelope remains. |
-| §8 Provider-neutral contract | verified with fakes | Product prompt v2, common two-tool contract, model attribution, latency and optional usage. Legacy experiment prompts preserved. |
+| §8 Provider-neutral contract | verified live | [Benchmark](live-benchmark.md) with hosted and local models. Product prompt v3, common two-tool contract, model attribution, latency and optional usage. Legacy experiment prompts preserved. |
 | §8 Loopback-only local endpoint | verified locally | Validated HTTP loopback address, no environment proxy or redirect. One local turn in flight per database. |
-| §8 Hosted calls explicitly enabled | verified with fakes | `ALLOW_HOSTED_CALLS` and key required. Durable OpenAI runs also require selection, demo scope and shared reservation budget. |
-| §9 Operator console (web/) | verified locally | Core paths, 6a, 6b, L2, provider controls and evaluation catalog checked in Edge. Hosted CI remains open. |
+| §8 Hosted calls explicitly enabled | verified live | `ALLOW_HOSTED_CALLS` and key required. Durable OpenAI runs also require selection, demo scope and shared reservation budget. |
+| §9 Operator console (web/) | verified locally | Core paths, 6a, 6b, L2, provider controls and evaluation catalog checked in Edge and in hosted Linux CI. |
 | §10 Identity / roles / OIDC | verified locally | Loopback personas, signed OIDC fixture, PKCE, Edge over local TLS, proxy and service grants. Real issuer, public certificate and ingress unverified. |
 | §11 QLoRA diagnostic command | verified locally | `scripts/diagnose_qlora.py`, saved tokenizer, six policy probes and [report](evaluation.md). Runtime payloads were not recorded. |
 | §12 Test matrix | partial | See Baseline. |
-| §13 dev.ps1, CI, container, recovery drills | verified locally | Ruff, backend, Edge, packaged services, recovery, shared grant checks and worker alarms. Hosted workflow, alert delivery and native Linux setup unverified. |
+| §13 dev.ps1, CI, container, recovery drills | verified locally | Ruff, backend, Edge, packaged services, recovery, shared grant checks and worker alarms. The hosted Linux workflow passes. Alert delivery is unverified. |
 | §15 Documentation and repeatable handoff | verified locally | [Architecture](architecture.md), [tour](demo.md), [operations](operations.md), [owner setup](owner-setup.md), [evaluation](evaluation.md), API and this log. Clean Windows install and walkthrough passed. |
 
 ## 3. Held-out boundary and safe test selection

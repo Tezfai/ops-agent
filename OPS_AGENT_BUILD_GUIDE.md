@@ -7,8 +7,8 @@
 
 **24 December update.** The [live Ollama check](docs/owner-setup.md#local-inference-results)
 followed the ten planned features. The 2,048-token setting was session-only.
-The local default remains 1,024 and the repeatable demo still uses mock.
-Further benchmarking is a proposed follow-up awaiting owner direction.
+A [live benchmark](docs/live-benchmark.md) then replaced the provider protocol
+and set the local default to 3,072. The repeatable demo still uses mock.
 
 **Start the current product** with the [clean setup](README.md#operator-console)
 and [three-minute demo](docs/demo.md). See [architecture](docs/architecture.md)
@@ -115,11 +115,11 @@ HOSTED_RUN_SECONDS=90
 DATABASE_URL=
 TEST_DATABASE_URL=
 OPENAI_API_KEY=
-OPENAI_MODEL=gpt-4.1-mini
+OPENAI_MODEL=gpt-6-luna
 SMALL_MODEL_BASE_URL=http://127.0.0.1:11434/v1
 SMALL_MODEL=qwen3:4b
 SMALL_MODEL_REVISION=
-SMALL_MODEL_MAX_TOKENS=1024
+SMALL_MODEL_MAX_TOKENS=3072
 OIDC_ISSUER=
 OIDC_CLIENT_ID=
 OIDC_CLIENT_SECRET=
@@ -237,7 +237,7 @@ Hosted requests require explicit enablement, a provider key, a bounded usage bud
 ### Feature 7 provider contract
 
 The [investigation API](docs/investigations.md#provider-calls) uses the
-two-turn product prompt `investigation-v2` for local and hosted inference.
+two-turn product prompt `investigation-v3` for local and hosted inference.
 The mock remains on `investigation-v1`. Preserve the independent evaluation
 prompt and settings. The server selects at most one optional provider.
 The operator may explicitly select the simulation instead. Hosted runs
@@ -415,7 +415,7 @@ Use explicit safe test paths and check collection hooks. Keep training, hosted, 
 Feature 9 completes the local M8 checks. See the [operations runbook](docs/operations.md)
 for commands, measurements and the deployment checklist. GitHub Actions uses
 the same disposable database and image gates as local verification. Its
-hosted Linux execution still needs confirmation after owner publication.
+hosted Linux execution [passes on `main`](https://github.com/Tezfai/ops-agent/actions/workflows/backend.yml).
 
 Provide a reproducible local start path. Prefer scripts/dev.ps1 with explicit doctor, setup, start, test and stop operations, plus documented equivalent commands for Linux. Resolve paths relative to the project, do not depend on a globally activated Python, check exit codes and clean up only processes created by the script. Never replace .env. Setup should explain prerequisites, create isolated dependencies, start local PostgreSQL, wait for readiness, migrate, seed and print the local URL. Start should not reseed every time. Stop must preserve data. Keep destructive demo reset separate, guarded and limited to the named local demo instance.
 
@@ -447,8 +447,9 @@ reverses their order. The [checkpoint](docs/implementation-status.md)
 records the test boundary and suggested review units. The original plan
 ends here. The [24 December Ollama run](docs/owner-setup.md#local-inference-results)
 exercised the full workflow with Qwen3 4B on an RTX 3070 using a
-2,048-token cap. Hosted Actions, live OIDC, live OpenAI and shared deployment
-remain unverified. Any expansion or publication needs an owner decision.
+2,048-token cap. The later [live benchmark](docs/live-benchmark.md) measured hosted
+and local models and replaced the provider protocol. GitHub Actions passes on
+`main`. Live OIDC and shared deployment remain unverified. Any expansion or publication needs an owner decision.
 
 **Release decision on 22 December.** Keep the simulation local. The
 [hardening pass](docs/operations.md#production-hardening-on-2026-12-22)

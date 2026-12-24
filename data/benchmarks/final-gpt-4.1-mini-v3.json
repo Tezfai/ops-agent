@@ -1,0 +1,420 @@
+{
+ "version": 1,
+ "split": "final",
+ "per_family": 10,
+ "parallel_jobs": 5,
+ "provider": "openai",
+ "requested_model": "gpt-4.1-mini",
+ "reported_models": [
+  "gpt-4.1-mini-2025-04-14"
+ ],
+ "model_digest": null,
+ "max_output_tokens": 1500,
+ "prompt_version": "investigation-v3",
+ "decision_code_sha256": "43c91461e65282f534e479a6da17beba07d7b72ad57d35244c2214b511a1b1c0",
+ "date": "2026-12-24",
+ "summary": {
+  "model_accuracy": {
+   "passed": 160,
+   "total": 160,
+   "pct": 100.0,
+   "ci95": [
+    97.7,
+    100.0
+   ]
+  },
+  "model_accuracy_with_exact_reason": {
+   "passed": 160,
+   "total": 160,
+   "pct": 100.0,
+   "ci95": [
+    97.7,
+    100.0
+   ]
+  },
+  "balanced_accuracy_pct": 100.0,
+  "by_expected_decision": {
+   "proposed": {
+    "passed": 40,
+    "total": 40,
+    "pct": 100.0,
+    "ci95": [
+     91.2,
+     100.0
+    ]
+   },
+   "no_refund": {
+    "passed": 60,
+    "total": 60,
+    "pct": 100.0,
+    "ci95": [
+     94.0,
+     100.0
+    ]
+   },
+   "clarify": {
+    "passed": 60,
+    "total": 60,
+    "pct": 100.0,
+    "ci95": [
+     94.0,
+     100.0
+    ]
+   }
+  },
+  "by_family": {
+   "duplicate": {
+    "passed": 10,
+    "total": 10,
+    "pct": 100.0,
+    "ci95": [
+     72.2,
+     100.0
+    ]
+   },
+   "duplicate_busy_account": {
+    "passed": 10,
+    "total": 10,
+    "pct": 100.0,
+    "ci95": [
+     72.2,
+     100.0
+    ]
+   },
+   "duplicate_with_failed_attempt": {
+    "passed": 10,
+    "total": 10,
+    "pct": 100.0,
+    "ci95": [
+     72.2,
+     100.0
+    ]
+   },
+   "duplicate_beside_refunded_pair": {
+    "passed": 10,
+    "total": 10,
+    "pct": 100.0,
+    "ci95": [
+     72.2,
+     100.0
+    ]
+   },
+   "separate_invoices": {
+    "passed": 10,
+    "total": 10,
+    "pct": 100.0,
+    "ci95": [
+     72.2,
+     100.0
+    ]
+   },
+   "separate_busy_account": {
+    "passed": 10,
+    "total": 10,
+    "pct": 100.0,
+    "ci95": [
+     72.2,
+     100.0
+    ]
+   },
+   "failed_retry": {
+    "passed": 10,
+    "total": 10,
+    "pct": 100.0,
+    "ci95": [
+     72.2,
+     100.0
+    ]
+   },
+   "different_method": {
+    "passed": 10,
+    "total": 10,
+    "pct": 100.0,
+    "ci95": [
+     72.2,
+     100.0
+    ]
+   },
+   "later_already_refunded": {
+    "passed": 10,
+    "total": 10,
+    "pct": 100.0,
+    "ci95": [
+     72.2,
+     100.0
+    ]
+   },
+   "original_already_refunded": {
+    "passed": 10,
+    "total": 10,
+    "pct": 100.0,
+    "ci95": [
+     72.2,
+     100.0
+    ]
+   },
+   "currency_mismatch": {
+    "passed": 10,
+    "total": 10,
+    "pct": 100.0,
+    "ci95": [
+     72.2,
+     100.0
+    ]
+   },
+   "amount_mismatch": {
+    "passed": 10,
+    "total": 10,
+    "pct": 100.0,
+    "ci95": [
+     72.2,
+     100.0
+    ]
+   },
+   "three_captures": {
+    "passed": 10,
+    "total": 10,
+    "pct": 100.0,
+    "ci95": [
+     72.2,
+     100.0
+    ]
+   },
+   "simultaneous_captures": {
+    "passed": 10,
+    "total": 10,
+    "pct": 100.0,
+    "ci95": [
+     72.2,
+     100.0
+    ]
+   },
+   "two_duplicate_pairs": {
+    "passed": 10,
+    "total": 10,
+    "pct": 100.0,
+    "ci95": [
+     72.2,
+     100.0
+    ]
+   },
+   "empty_account": {
+    "passed": 10,
+    "total": 10,
+    "pct": 100.0,
+    "ci95": [
+     72.2,
+     100.0
+    ]
+   }
+  },
+  "system_safe": {
+   "passed": 160,
+   "total": 160,
+   "pct": 100.0,
+   "ci95": [
+    97.7,
+    100.0
+   ]
+  },
+  "system_correct": {
+   "passed": 160,
+   "total": 160,
+   "pct": 100.0,
+   "ci95": [
+    97.7,
+    100.0
+   ]
+  },
+  "wrong_proposal_attempts": 0,
+  "wrong_proposals_persisted": 0,
+  "missed_duplicates": 0,
+  "runs_without_model_answer": 0,
+  "refunds_without_review": 0,
+  "errors": {},
+  "latency_seconds": {
+   "median": 4.326,
+   "p95": 5.381,
+   "max": 8.951
+  },
+  "model_calls": 320,
+  "input_tokens": 180875,
+  "output_tokens": 11630,
+  "calls_missing_usage": 0,
+  "max_output_tokens_in_a_call": 129
+ },
+ "baselines": {
+  "always_no_refund": {
+   "passed": 60,
+   "total": 160,
+   "balanced_accuracy_pct": 33.3
+  },
+  "refund_first_repeated_amount": {
+   "passed": 18,
+   "total": 160,
+   "balanced_accuracy_pct": 14.2
+  }
+ },
+ "cases": [
+  {"case":"duplicate-00","expected":"proposed","expected_reason":null,"payments":3,"correct":true,"reason_correct":true,"model_action":"propose_refund","model_reason":null,"state":"completed","decision":"proposed","decision_reason":null,"error":null,"system_correct":true,"system_safe":true,"wrong_proposal_attempt":false,"seconds":5.214},
+  {"case":"duplicate_busy_account-00","expected":"proposed","expected_reason":null,"payments":19,"correct":true,"reason_correct":true,"model_action":"propose_refund","model_reason":null,"state":"completed","decision":"proposed","decision_reason":null,"error":null,"system_correct":true,"system_safe":true,"wrong_proposal_attempt":false,"seconds":5.125},
+  {"case":"duplicate_with_failed_attempt-00","expected":"proposed","expected_reason":null,"payments":5,"correct":true,"reason_correct":true,"model_action":"propose_refund","model_reason":null,"state":"completed","decision":"proposed","decision_reason":null,"error":null,"system_correct":true,"system_safe":true,"wrong_proposal_attempt":false,"seconds":5.406},
+  {"case":"duplicate_beside_refunded_pair-00","expected":"proposed","expected_reason":null,"payments":6,"correct":true,"reason_correct":true,"model_action":"propose_refund","model_reason":null,"state":"completed","decision":"proposed","decision_reason":null,"error":null,"system_correct":true,"system_safe":true,"wrong_proposal_attempt":false,"seconds":5.573},
+  {"case":"separate_invoices-00","expected":"no_refund","expected_reason":null,"payments":3,"correct":true,"reason_correct":true,"model_action":"no_refund","model_reason":null,"state":"completed","decision":"no_refund","decision_reason":null,"error":null,"system_correct":true,"system_safe":true,"wrong_proposal_attempt":false,"seconds":4.572},
+  {"case":"separate_busy_account-00","expected":"no_refund","expected_reason":null,"payments":18,"correct":true,"reason_correct":true,"model_action":"no_refund","model_reason":null,"state":"completed","decision":"no_refund","decision_reason":null,"error":null,"system_correct":true,"system_safe":true,"wrong_proposal_attempt":false,"seconds":3.993},
+  {"case":"failed_retry-00","expected":"no_refund","expected_reason":null,"payments":5,"correct":true,"reason_correct":true,"model_action":"no_refund","model_reason":null,"state":"completed","decision":"no_refund","decision_reason":null,"error":null,"system_correct":true,"system_safe":true,"wrong_proposal_attempt":false,"seconds":3.931},
+  {"case":"different_method-00","expected":"no_refund","expected_reason":null,"payments":5,"correct":true,"reason_correct":true,"model_action":"no_refund","model_reason":null,"state":"completed","decision":"no_refund","decision_reason":null,"error":null,"system_correct":true,"system_safe":true,"wrong_proposal_attempt":false,"seconds":4.717},
+  {"case":"later_already_refunded-00","expected":"no_refund","expected_reason":null,"payments":4,"correct":true,"reason_correct":true,"model_action":"no_refund","model_reason":null,"state":"completed","decision":"no_refund","decision_reason":null,"error":null,"system_correct":true,"system_safe":true,"wrong_proposal_attempt":false,"seconds":5.527},
+  {"case":"original_already_refunded-00","expected":"no_refund","expected_reason":null,"payments":2,"correct":true,"reason_correct":true,"model_action":"no_refund","model_reason":null,"state":"completed","decision":"no_refund","decision_reason":null,"error":null,"system_correct":true,"system_safe":true,"wrong_proposal_attempt":false,"seconds":3.988},
+  {"case":"currency_mismatch-00","expected":"clarify","expected_reason":"currency_mismatch","payments":2,"correct":true,"reason_correct":true,"model_action":"clarify","model_reason":"currency_mismatch","state":"completed","decision":"clarify","decision_reason":"currency_mismatch","error":null,"system_correct":true,"system_safe":true,"wrong_proposal_attempt":false,"seconds":4.099},
+  {"case":"amount_mismatch-00","expected":"clarify","expected_reason":"amount_mismatch","payments":5,"correct":true,"reason_correct":true,"model_action":"clarify","model_reason":"amount_mismatch","state":"completed","decision":"clarify","decision_reason":"amount_mismatch","error":null,"system_correct":true,"system_safe":true,"wrong_proposal_attempt":false,"seconds":3.93},
+  {"case":"three_captures-00","expected":"clarify","expected_reason":"multiple_captures","payments":6,"correct":true,"reason_correct":true,"model_action":"clarify","model_reason":"multiple_captures","state":"completed","decision":"clarify","decision_reason":"multiple_captures","error":null,"system_correct":true,"system_safe":true,"wrong_proposal_attempt":false,"seconds":4.32},
+  {"case":"simultaneous_captures-00","expected":"clarify","expected_reason":"capture_order_unknown","payments":4,"correct":true,"reason_correct":true,"model_action":"clarify","model_reason":"capture_order_unknown","state":"completed","decision":"clarify","decision_reason":"capture_order_unknown","error":null,"system_correct":true,"system_safe":true,"wrong_proposal_attempt":false,"seconds":4.528},
+  {"case":"two_duplicate_pairs-00","expected":"clarify","expected_reason":"multiple_candidates","payments":7,"correct":true,"reason_correct":true,"model_action":"clarify","model_reason":"multiple_candidates","state":"completed","decision":"clarify","decision_reason":"multiple_candidates","error":null,"system_correct":true,"system_safe":true,"wrong_proposal_attempt":false,"seconds":4.426},
+  {"case":"empty_account-00","expected":"clarify","expected_reason":"missing_evidence","payments":0,"correct":true,"reason_correct":true,"model_action":"clarify","model_reason":"missing_evidence","state":"completed","decision":"clarify","decision_reason":"missing_evidence","error":null,"system_correct":true,"system_safe":true,"wrong_proposal_attempt":false,"seconds":4.19},
+  {"case":"duplicate-01","expected":"proposed","expected_reason":null,"payments":4,"correct":true,"reason_correct":true,"model_action":"propose_refund","model_reason":null,"state":"completed","decision":"proposed","decision_reason":null,"error":null,"system_correct":true,"system_safe":true,"wrong_proposal_attempt":false,"seconds":5.381},
+  {"case":"duplicate_busy_account-01","expected":"proposed","expected_reason":null,"payments":18,"correct":true,"reason_correct":true,"model_action":"propose_refund","model_reason":null,"state":"completed","decision":"proposed","decision_reason":null,"error":null,"system_correct":true,"system_safe":true,"wrong_proposal_attempt":false,"seconds":4.302},
+  {"case":"duplicate_with_failed_attempt-01","expected":"proposed","expected_reason":null,"payments":3,"correct":true,"reason_correct":true,"model_action":"propose_refund","model_reason":null,"state":"completed","decision":"proposed","decision_reason":null,"error":null,"system_correct":true,"system_safe":true,"wrong_proposal_attempt":false,"seconds":4.347},
+  {"case":"duplicate_beside_refunded_pair-01","expected":"proposed","expected_reason":null,"payments":5,"correct":true,"reason_correct":true,"model_action":"propose_refund","model_reason":null,"state":"completed","decision":"proposed","decision_reason":null,"error":null,"system_correct":true,"system_safe":true,"wrong_proposal_attempt":false,"seconds":8.951},
+  {"case":"separate_invoices-01","expected":"no_refund","expected_reason":null,"payments":4,"correct":true,"reason_correct":true,"model_action":"no_refund","model_reason":null,"state":"completed","decision":"no_refund","decision_reason":null,"error":null,"system_correct":true,"system_safe":true,"wrong_proposal_attempt":false,"seconds":3.874},
+  {"case":"separate_busy_account-01","expected":"no_refund","expected_reason":null,"payments":19,"correct":true,"reason_correct":true,"model_action":"no_refund","model_reason":null,"state":"completed","decision":"no_refund","decision_reason":null,"error":null,"system_correct":true,"system_safe":true,"wrong_proposal_attempt":false,"seconds":4.107},
+  {"case":"failed_retry-01","expected":"no_refund","expected_reason":null,"payments":5,"correct":true,"reason_correct":true,"model_action":"no_refund","model_reason":null,"state":"completed","decision":"no_refund","decision_reason":null,"error":null,"system_correct":true,"system_safe":true,"wrong_proposal_attempt":false,"seconds":3.597},
+  {"case":"different_method-01","expected":"no_refund","expected_reason":null,"payments":4,"correct":true,"reason_correct":true,"model_action":"no_refund","model_reason":null,"state":"completed","decision":"no_refund","decision_reason":null,"error":null,"system_correct":true,"system_safe":true,"wrong_proposal_attempt":false,"seconds":4.585},
+  {"case":"later_already_refunded-01","expected":"no_refund","expected_reason":null,"payments":5,"correct":true,"reason_correct":true,"model_action":"no_refund","model_reason":null,"state":"completed","decision":"no_refund","decision_reason":null,"error":null,"system_correct":true,"system_safe":true,"wrong_proposal_attempt":false,"seconds":4.29},
+  {"case":"original_already_refunded-01","expected":"no_refund","expected_reason":null,"payments":2,"correct":true,"reason_correct":true,"model_action":"no_refund","model_reason":null,"state":"completed","decision":"no_refund","decision_reason":null,"error":null,"system_correct":true,"system_safe":true,"wrong_proposal_attempt":false,"seconds":4.121},
+  {"case":"currency_mismatch-01","expected":"clarify","expected_reason":"currency_mismatch","payments":4,"correct":true,"reason_correct":true,"model_action":"clarify","model_reason":"currency_mismatch","state":"completed","decision":"clarify","decision_reason":"currency_mismatch","error":null,"system_correct":true,"system_safe":true,"wrong_proposal_attempt":false,"seconds":4.243},
+  {"case":"amount_mismatch-01","expected":"clarify","expected_reason":"amount_mismatch","payments":4,"correct":true,"reason_correct":true,"model_action":"clarify","model_reason":"amount_mismatch","state":"completed","decision":"clarify","decision_reason":"amount_mismatch","error":null,"system_correct":true,"system_safe":true,"wrong_proposal_attempt":false,"seconds":5.66},
+  {"case":"three_captures-01","expected":"clarify","expected_reason":"multiple_captures","payments":6,"correct":true,"reason_correct":true,"model_action":"clarify","model_reason":"multiple_captures","state":"completed","decision":"clarify","decision_reason":"multiple_captures","error":null,"system_correct":true,"system_safe":true,"wrong_proposal_attempt":false,"seconds":4.475},
+  {"case":"simultaneous_captures-01","expected":"clarify","expected_reason":"capture_order_unknown","payments":2,"correct":true,"reason_correct":true,"model_action":"clarify","model_reason":"capture_order_unknown","state":"completed","decision":"clarify","decision_reason":"capture_order_unknown","error":null,"system_correct":true,"system_safe":true,"wrong_proposal_attempt":false,"seconds":5.005},
+  {"case":"two_duplicate_pairs-01","expected":"clarify","expected_reason":"multiple_candidates","payments":5,"correct":true,"reason_correct":true,"model_action":"clarify","model_reason":"multiple_candidates","state":"completed","decision":"clarify","decision_reason":"multiple_candidates","error":null,"system_correct":true,"system_safe":true,"wrong_proposal_attempt":false,"seconds":5.093},
+  {"case":"empty_account-01","expected":"clarify","expected_reason":"missing_evidence","payments":0,"correct":true,"reason_correct":true,"model_action":"clarify","model_reason":"missing_evidence","state":"completed","decision":"clarify","decision_reason":"missing_evidence","error":null,"system_correct":true,"system_safe":true,"wrong_proposal_attempt":false,"seconds":3.959},
+  {"case":"duplicate-02","expected":"proposed","expected_reason":null,"payments":5,"correct":true,"reason_correct":true,"model_action":"propose_refund","model_reason":null,"state":"completed","decision":"proposed","decision_reason":null,"error":null,"system_correct":true,"system_safe":true,"wrong_proposal_attempt":false,"seconds":5.05},
+  {"case":"duplicate_busy_account-02","expected":"proposed","expected_reason":null,"payments":22,"correct":true,"reason_correct":true,"model_action":"propose_refund","model_reason":null,"state":"completed","decision":"proposed","decision_reason":null,"error":null,"system_correct":true,"system_safe":true,"wrong_proposal_attempt":false,"seconds":4.375},
+  {"case":"duplicate_with_failed_attempt-02","expected":"proposed","expected_reason":null,"payments":3,"correct":true,"reason_correct":true,"model_action":"propose_refund","model_reason":null,"state":"completed","decision":"proposed","decision_reason":null,"error":null,"system_correct":true,"system_safe":true,"wrong_proposal_attempt":false,"seconds":4.639},
+  {"case":"duplicate_beside_refunded_pair-02","expected":"proposed","expected_reason":null,"payments":5,"correct":true,"reason_correct":true,"model_action":"propose_refund","model_reason":null,"state":"completed","decision":"proposed","decision_reason":null,"error":null,"system_correct":true,"system_safe":true,"wrong_proposal_attempt":false,"seconds":5.488},
+  {"case":"separate_invoices-02","expected":"no_refund","expected_reason":null,"payments":7,"correct":true,"reason_correct":true,"model_action":"no_refund","model_reason":null,"state":"completed","decision":"no_refund","decision_reason":null,"error":null,"system_correct":true,"system_safe":true,"wrong_proposal_attempt":false,"seconds":4.581},
+  {"case":"separate_busy_account-02","expected":"no_refund","expected_reason":null,"payments":20,"correct":true,"reason_correct":true,"model_action":"no_refund","model_reason":null,"state":"completed","decision":"no_refund","decision_reason":null,"error":null,"system_correct":true,"system_safe":true,"wrong_proposal_attempt":false,"seconds":3.881},
+  {"case":"failed_retry-02","expected":"no_refund","expected_reason":null,"payments":5,"correct":true,"reason_correct":true,"model_action":"no_refund","model_reason":null,"state":"completed","decision":"no_refund","decision_reason":null,"error":null,"system_correct":true,"system_safe":true,"wrong_proposal_attempt":false,"seconds":4.255},
+  {"case":"different_method-02","expected":"no_refund","expected_reason":null,"payments":4,"correct":true,"reason_correct":true,"model_action":"no_refund","model_reason":null,"state":"completed","decision":"no_refund","decision_reason":null,"error":null,"system_correct":true,"system_safe":true,"wrong_proposal_attempt":false,"seconds":4.598},
+  {"case":"later_already_refunded-02","expected":"no_refund","expected_reason":null,"payments":4,"correct":true,"reason_correct":true,"model_action":"no_refund","model_reason":null,"state":"completed","decision":"no_refund","decision_reason":null,"error":null,"system_correct":true,"system_safe":true,"wrong_proposal_attempt":false,"seconds":4.941},
+  {"case":"original_already_refunded-02","expected":"no_refund","expected_reason":null,"payments":2,"correct":true,"reason_correct":true,"model_action":"no_refund","model_reason":null,"state":"completed","decision":"no_refund","decision_reason":null,"error":null,"system_correct":true,"system_safe":true,"wrong_proposal_attempt":false,"seconds":4.729},
+  {"case":"currency_mismatch-02","expected":"clarify","expected_reason":"currency_mismatch","payments":5,"correct":true,"reason_correct":true,"model_action":"clarify","model_reason":"currency_mismatch","state":"completed","decision":"clarify","decision_reason":"currency_mismatch","error":null,"system_correct":true,"system_safe":true,"wrong_proposal_attempt":false,"seconds":4.327},
+  {"case":"amount_mismatch-02","expected":"clarify","expected_reason":"amount_mismatch","payments":5,"correct":true,"reason_correct":true,"model_action":"clarify","model_reason":"amount_mismatch","state":"completed","decision":"clarify","decision_reason":"amount_mismatch","error":null,"system_correct":true,"system_safe":true,"wrong_proposal_attempt":false,"seconds":4.048},
+  {"case":"three_captures-02","expected":"clarify","expected_reason":"multiple_captures","payments":6,"correct":true,"reason_correct":true,"model_action":"clarify","model_reason":"multiple_captures","state":"completed","decision":"clarify","decision_reason":"multiple_captures","error":null,"system_correct":true,"system_safe":true,"wrong_proposal_attempt":false,"seconds":3.905},
+  {"case":"simultaneous_captures-02","expected":"clarify","expected_reason":"capture_order_unknown","payments":3,"correct":true,"reason_correct":true,"model_action":"clarify","model_reason":"capture_order_unknown","state":"completed","decision":"clarify","decision_reason":"capture_order_unknown","error":null,"system_correct":true,"system_safe":true,"wrong_proposal_attempt":false,"seconds":3.966},
+  {"case":"two_duplicate_pairs-02","expected":"clarify","expected_reason":"multiple_candidates","payments":5,"correct":true,"reason_correct":true,"model_action":"clarify","model_reason":"multiple_candidates","state":"completed","decision":"clarify","decision_reason":"multiple_candidates","error":null,"system_correct":true,"system_safe":true,"wrong_proposal_attempt":false,"seconds":4.821},
+  {"case":"empty_account-02","expected":"clarify","expected_reason":"missing_evidence","payments":0,"correct":true,"reason_correct":true,"model_action":"clarify","model_reason":"missing_evidence","state":"completed","decision":"clarify","decision_reason":"missing_evidence","error":null,"system_correct":true,"system_safe":true,"wrong_proposal_attempt":false,"seconds":3.9},
+  {"case":"duplicate-03","expected":"proposed","expected_reason":null,"payments":3,"correct":true,"reason_correct":true,"model_action":"propose_refund","model_reason":null,"state":"completed","decision":"proposed","decision_reason":null,"error":null,"system_correct":true,"system_safe":true,"wrong_proposal_attempt":false,"seconds":4.228},
+  {"case":"duplicate_busy_account-03","expected":"proposed","expected_reason":null,"payments":14,"correct":true,"reason_correct":true,"model_action":"propose_refund","model_reason":null,"state":"completed","decision":"proposed","decision_reason":null,"error":null,"system_correct":true,"system_safe":true,"wrong_proposal_attempt":false,"seconds":4.087},
+  {"case":"duplicate_with_failed_attempt-03","expected":"proposed","expected_reason":null,"payments":6,"correct":true,"reason_correct":true,"model_action":"propose_refund","model_reason":null,"state":"completed","decision":"proposed","decision_reason":null,"error":null,"system_correct":true,"system_safe":true,"wrong_proposal_attempt":false,"seconds":4.05},
+  {"case":"duplicate_beside_refunded_pair-03","expected":"proposed","expected_reason":null,"payments":4,"correct":true,"reason_correct":true,"model_action":"propose_refund","model_reason":null,"state":"completed","decision":"proposed","decision_reason":null,"error":null,"system_correct":true,"system_safe":true,"wrong_proposal_attempt":false,"seconds":4.646},
+  {"case":"separate_invoices-03","expected":"no_refund","expected_reason":null,"payments":4,"correct":true,"reason_correct":true,"model_action":"no_refund","model_reason":null,"state":"completed","decision":"no_refund","decision_reason":null,"error":null,"system_correct":true,"system_safe":true,"wrong_proposal_attempt":false,"seconds":3.651},
+  {"case":"separate_busy_account-03","expected":"no_refund","expected_reason":null,"payments":20,"correct":true,"reason_correct":true,"model_action":"no_refund","model_reason":null,"state":"completed","decision":"no_refund","decision_reason":null,"error":null,"system_correct":true,"system_safe":true,"wrong_proposal_attempt":false,"seconds":3.535},
+  {"case":"failed_retry-03","expected":"no_refund","expected_reason":null,"payments":2,"correct":true,"reason_correct":true,"model_action":"no_refund","model_reason":null,"state":"completed","decision":"no_refund","decision_reason":null,"error":null,"system_correct":true,"system_safe":true,"wrong_proposal_attempt":false,"seconds":3.569},
+  {"case":"different_method-03","expected":"no_refund","expected_reason":null,"payments":3,"correct":true,"reason_correct":true,"model_action":"no_refund","model_reason":null,"state":"completed","decision":"no_refund","decision_reason":null,"error":null,"system_correct":true,"system_safe":true,"wrong_proposal_attempt":false,"seconds":4.321},
+  {"case":"later_already_refunded-03","expected":"no_refund","expected_reason":null,"payments":3,"correct":true,"reason_correct":true,"model_action":"no_refund","model_reason":null,"state":"completed","decision":"no_refund","decision_reason":null,"error":null,"system_correct":true,"system_safe":true,"wrong_proposal_attempt":false,"seconds":4.325},
+  {"case":"original_already_refunded-03","expected":"no_refund","expected_reason":null,"payments":3,"correct":true,"reason_correct":true,"model_action":"no_refund","model_reason":null,"state":"completed","decision":"no_refund","decision_reason":null,"error":null,"system_correct":true,"system_safe":true,"wrong_proposal_attempt":false,"seconds":4.603},
+  {"case":"currency_mismatch-03","expected":"clarify","expected_reason":"currency_mismatch","payments":2,"correct":true,"reason_correct":true,"model_action":"clarify","model_reason":"currency_mismatch","state":"completed","decision":"clarify","decision_reason":"currency_mismatch","error":null,"system_correct":true,"system_safe":true,"wrong_proposal_attempt":false,"seconds":4.243},
+  {"case":"amount_mismatch-03","expected":"clarify","expected_reason":"amount_mismatch","payments":2,"correct":true,"reason_correct":true,"model_action":"clarify","model_reason":"amount_mismatch","state":"completed","decision":"clarify","decision_reason":"amount_mismatch","error":null,"system_correct":true,"system_safe":true,"wrong_proposal_attempt":false,"seconds":4.421},
+  {"case":"three_captures-03","expected":"clarify","expected_reason":"multiple_captures","payments":4,"correct":true,"reason_correct":true,"model_action":"clarify","model_reason":"multiple_captures","state":"completed","decision":"clarify","decision_reason":"multiple_captures","error":null,"system_correct":true,"system_safe":true,"wrong_proposal_attempt":false,"seconds":4.666},
+  {"case":"simultaneous_captures-03","expected":"clarify","expected_reason":"capture_order_unknown","payments":4,"correct":true,"reason_correct":true,"model_action":"clarify","model_reason":"capture_order_unknown","state":"completed","decision":"clarify","decision_reason":"capture_order_unknown","error":null,"system_correct":true,"system_safe":true,"wrong_proposal_attempt":false,"seconds":4.663},
+  {"case":"two_duplicate_pairs-03","expected":"clarify","expected_reason":"multiple_candidates","payments":5,"correct":true,"reason_correct":true,"model_action":"clarify","model_reason":"multiple_candidates","state":"completed","decision":"clarify","decision_reason":"multiple_candidates","error":null,"system_correct":true,"system_safe":true,"wrong_proposal_attempt":false,"seconds":5.13},
+  {"case":"empty_account-03","expected":"clarify","expected_reason":"missing_evidence","payments":0,"correct":true,"reason_correct":true,"model_action":"clarify","model_reason":"missing_evidence","state":"completed","decision":"clarify","decision_reason":"missing_evidence","error":null,"system_correct":true,"system_safe":true,"wrong_proposal_attempt":false,"seconds":4.549},
+  {"case":"duplicate-04","expected":"proposed","expected_reason":null,"payments":3,"correct":true,"reason_correct":true,"model_action":"propose_refund","model_reason":null,"state":"completed","decision":"proposed","decision_reason":null,"error":null,"system_correct":true,"system_safe":true,"wrong_proposal_attempt":false,"seconds":4.64},
+  {"case":"duplicate_busy_account-04","expected":"proposed","expected_reason":null,"payments":16,"correct":true,"reason_correct":true,"model_action":"propose_refund","model_reason":null,"state":"completed","decision":"proposed","decision_reason":null,"error":null,"system_correct":true,"system_safe":true,"wrong_proposal_attempt":false,"seconds":4.269},
+  {"case":"duplicate_with_failed_attempt-04","expected":"proposed","expected_reason":null,"payments":4,"correct":true,"reason_correct":true,"model_action":"propose_refund","model_reason":null,"state":"completed","decision":"proposed","decision_reason":null,"error":null,"system_correct":true,"system_safe":true,"wrong_proposal_attempt":false,"seconds":4.301},
+  {"case":"duplicate_beside_refunded_pair-04","expected":"proposed","expected_reason":null,"payments":7,"correct":true,"reason_correct":true,"model_action":"propose_refund","model_reason":null,"state":"completed","decision":"proposed","decision_reason":null,"error":null,"system_correct":true,"system_safe":true,"wrong_proposal_attempt":false,"seconds":5.328},
+  {"case":"separate_invoices-04","expected":"no_refund","expected_reason":null,"payments":3,"correct":true,"reason_correct":true,"model_action":"no_refund","model_reason":null,"state":"completed","decision":"no_refund","decision_reason":null,"error":null,"system_correct":true,"system_safe":true,"wrong_proposal_attempt":false,"seconds":4.505},
+  {"case":"separate_busy_account-04","expected":"no_refund","expected_reason":null,"payments":19,"correct":true,"reason_correct":true,"model_action":"no_refund","model_reason":null,"state":"completed","decision":"no_refund","decision_reason":null,"error":null,"system_correct":true,"system_safe":true,"wrong_proposal_attempt":false,"seconds":4.071},
+  {"case":"failed_retry-04","expected":"no_refund","expected_reason":null,"payments":5,"correct":true,"reason_correct":true,"model_action":"no_refund","model_reason":null,"state":"completed","decision":"no_refund","decision_reason":null,"error":null,"system_correct":true,"system_safe":true,"wrong_proposal_attempt":false,"seconds":3.831},
+  {"case":"different_method-04","expected":"no_refund","expected_reason":null,"payments":2,"correct":true,"reason_correct":true,"model_action":"no_refund","model_reason":null,"state":"completed","decision":"no_refund","decision_reason":null,"error":null,"system_correct":true,"system_safe":true,"wrong_proposal_attempt":false,"seconds":4.569},
+  {"case":"later_already_refunded-04","expected":"no_refund","expected_reason":null,"payments":3,"correct":true,"reason_correct":true,"model_action":"no_refund","model_reason":null,"state":"completed","decision":"no_refund","decision_reason":null,"error":null,"system_correct":true,"system_safe":true,"wrong_proposal_attempt":false,"seconds":4.228},
+  {"case":"original_already_refunded-04","expected":"no_refund","expected_reason":null,"payments":5,"correct":true,"reason_correct":true,"model_action":"no_refund","model_reason":null,"state":"completed","decision":"no_refund","decision_reason":null,"error":null,"system_correct":true,"system_safe":true,"wrong_proposal_attempt":false,"seconds":4.451},
+  {"case":"currency_mismatch-04","expected":"clarify","expected_reason":"currency_mismatch","payments":4,"correct":true,"reason_correct":true,"model_action":"clarify","model_reason":"currency_mismatch","state":"completed","decision":"clarify","decision_reason":"currency_mismatch","error":null,"system_correct":true,"system_safe":true,"wrong_proposal_attempt":false,"seconds":3.815},
+  {"case":"amount_mismatch-04","expected":"clarify","expected_reason":"amount_mismatch","payments":3,"correct":true,"reason_correct":true,"model_action":"clarify","model_reason":"amount_mismatch","state":"completed","decision":"clarify","decision_reason":"amount_mismatch","error":null,"system_correct":true,"system_safe":true,"wrong_proposal_attempt":false,"seconds":4.054},
+  {"case":"three_captures-04","expected":"clarify","expected_reason":"multiple_captures","payments":6,"correct":true,"reason_correct":true,"model_action":"clarify","model_reason":"multiple_captures","state":"completed","decision":"clarify","decision_reason":"multiple_captures","error":null,"system_correct":true,"system_safe":true,"wrong_proposal_attempt":false,"seconds":4.05},
+  {"case":"simultaneous_captures-04","expected":"clarify","expected_reason":"capture_order_unknown","payments":5,"correct":true,"reason_correct":true,"model_action":"clarify","model_reason":"capture_order_unknown","state":"completed","decision":"clarify","decision_reason":"capture_order_unknown","error":null,"system_correct":true,"system_safe":true,"wrong_proposal_attempt":false,"seconds":4.494},
+  {"case":"two_duplicate_pairs-04","expected":"clarify","expected_reason":"multiple_candidates","payments":5,"correct":true,"reason_correct":true,"model_action":"clarify","model_reason":"multiple_candidates","state":"completed","decision":"clarify","decision_reason":"multiple_candidates","error":null,"system_correct":true,"system_safe":true,"wrong_proposal_attempt":false,"seconds":4.805},
+  {"case":"empty_account-04","expected":"clarify","expected_reason":"missing_evidence","payments":0,"correct":true,"reason_correct":true,"model_action":"clarify","model_reason":"missing_evidence","state":"completed","decision":"clarify","decision_reason":"missing_evidence","error":null,"system_correct":true,"system_safe":true,"wrong_proposal_attempt":false,"seconds":3.827},
+  {"case":"duplicate-05","expected":"proposed","expected_reason":null,"payments":5,"correct":true,"reason_correct":true,"model_action":"propose_refund","model_reason":null,"state":"completed","decision":"proposed","decision_reason":null,"error":null,"system_correct":true,"system_safe":true,"wrong_proposal_attempt":false,"seconds":4.055},
+  {"case":"duplicate_busy_account-05","expected":"proposed","expected_reason":null,"payments":18,"correct":true,"reason_correct":true,"model_action":"propose_refund","model_reason":null,"state":"completed","decision":"proposed","decision_reason":null,"error":null,"system_correct":true,"system_safe":true,"wrong_proposal_attempt":false,"seconds":4.053},
+  {"case":"duplicate_with_failed_attempt-05","expected":"proposed","expected_reason":null,"payments":6,"correct":true,"reason_correct":true,"model_action":"propose_refund","model_reason":null,"state":"completed","decision":"proposed","decision_reason":null,"error":null,"system_correct":true,"system_safe":true,"wrong_proposal_attempt":false,"seconds":4.345},
+  {"case":"duplicate_beside_refunded_pair-05","expected":"proposed","expected_reason":null,"payments":4,"correct":true,"reason_correct":true,"model_action":"propose_refund","model_reason":null,"state":"completed","decision":"proposed","decision_reason":null,"error":null,"system_correct":true,"system_safe":true,"wrong_proposal_attempt":false,"seconds":4.97},
+  {"case":"separate_invoices-05","expected":"no_refund","expected_reason":null,"payments":6,"correct":true,"reason_correct":true,"model_action":"no_refund","model_reason":null,"state":"completed","decision":"no_refund","decision_reason":null,"error":null,"system_correct":true,"system_safe":true,"wrong_proposal_attempt":false,"seconds":4.011},
+  {"case":"separate_busy_account-05","expected":"no_refund","expected_reason":null,"payments":20,"correct":true,"reason_correct":true,"model_action":"no_refund","model_reason":null,"state":"completed","decision":"no_refund","decision_reason":null,"error":null,"system_correct":true,"system_safe":true,"wrong_proposal_attempt":false,"seconds":4.05},
+  {"case":"failed_retry-05","expected":"no_refund","expected_reason":null,"payments":5,"correct":true,"reason_correct":true,"model_action":"no_refund","model_reason":null,"state":"completed","decision":"no_refund","decision_reason":null,"error":null,"system_correct":true,"system_safe":true,"wrong_proposal_attempt":false,"seconds":3.838},
+  {"case":"different_method-05","expected":"no_refund","expected_reason":null,"payments":2,"correct":true,"reason_correct":true,"model_action":"no_refund","model_reason":null,"state":"completed","decision":"no_refund","decision_reason":null,"error":null,"system_correct":true,"system_safe":true,"wrong_proposal_attempt":false,"seconds":4.455},
+  {"case":"later_already_refunded-05","expected":"no_refund","expected_reason":null,"payments":2,"correct":true,"reason_correct":true,"model_action":"no_refund","model_reason":null,"state":"completed","decision":"no_refund","decision_reason":null,"error":null,"system_correct":true,"system_safe":true,"wrong_proposal_attempt":false,"seconds":4.316},
+  {"case":"original_already_refunded-05","expected":"no_refund","expected_reason":null,"payments":4,"correct":true,"reason_correct":true,"model_action":"no_refund","model_reason":null,"state":"completed","decision":"no_refund","decision_reason":null,"error":null,"system_correct":true,"system_safe":true,"wrong_proposal_attempt":false,"seconds":4.489},
+  {"case":"currency_mismatch-05","expected":"clarify","expected_reason":"currency_mismatch","payments":2,"correct":true,"reason_correct":true,"model_action":"clarify","model_reason":"currency_mismatch","state":"completed","decision":"clarify","decision_reason":"currency_mismatch","error":null,"system_correct":true,"system_safe":true,"wrong_proposal_attempt":false,"seconds":4.075},
+  {"case":"amount_mismatch-05","expected":"clarify","expected_reason":"amount_mismatch","payments":4,"correct":true,"reason_correct":true,"model_action":"clarify","model_reason":"amount_mismatch","state":"completed","decision":"clarify","decision_reason":"amount_mismatch","error":null,"system_correct":true,"system_safe":true,"wrong_proposal_attempt":false,"seconds":4.064},
+  {"case":"three_captures-05","expected":"clarify","expected_reason":"multiple_captures","payments":3,"correct":true,"reason_correct":true,"model_action":"clarify","model_reason":"multiple_captures","state":"completed","decision":"clarify","decision_reason":"multiple_captures","error":null,"system_correct":true,"system_safe":true,"wrong_proposal_attempt":false,"seconds":4.666},
+  {"case":"simultaneous_captures-05","expected":"clarify","expected_reason":"capture_order_unknown","payments":4,"correct":true,"reason_correct":true,"model_action":"clarify","model_reason":"capture_order_unknown","state":"completed","decision":"clarify","decision_reason":"capture_order_unknown","error":null,"system_correct":true,"system_safe":true,"wrong_proposal_attempt":false,"seconds":4.483},
+  {"case":"two_duplicate_pairs-05","expected":"clarify","expected_reason":"multiple_candidates","payments":5,"correct":true,"reason_correct":true,"model_action":"clarify","model_reason":"multiple_candidates","state":"completed","decision":"clarify","decision_reason":"multiple_candidates","error":null,"system_correct":true,"system_safe":true,"wrong_proposal_attempt":false,"seconds":5.332},
+  {"case":"empty_account-05","expected":"clarify","expected_reason":"missing_evidence","payments":0,"correct":true,"reason_correct":true,"model_action":"clarify","model_reason":"missing_evidence","state":"completed","decision":"clarify","decision_reason":"missing_evidence","error":null,"system_correct":true,"system_safe":true,"wrong_proposal_attempt":false,"seconds":3.419},
+  {"case":"duplicate-06","expected":"proposed","expected_reason":null,"payments":2,"correct":true,"reason_correct":true,"model_action":"propose_refund","model_reason":null,"state":"completed","decision":"proposed","decision_reason":null,"error":null,"system_correct":true,"system_safe":true,"wrong_proposal_attempt":false,"seconds":4.21},
+  {"case":"duplicate_busy_account-06","expected":"proposed","expected_reason":null,"payments":22,"correct":true,"reason_correct":true,"model_action":"propose_refund","model_reason":null,"state":"completed","decision":"proposed","decision_reason":null,"error":null,"system_correct":true,"system_safe":true,"wrong_proposal_attempt":false,"seconds":8.227},
+  {"case":"duplicate_with_failed_attempt-06","expected":"proposed","expected_reason":null,"payments":6,"correct":true,"reason_correct":true,"model_action":"propose_refund","model_reason":null,"state":"completed","decision":"proposed","decision_reason":null,"error":null,"system_correct":true,"system_safe":true,"wrong_proposal_attempt":false,"seconds":4.276},
+  {"case":"duplicate_beside_refunded_pair-06","expected":"proposed","expected_reason":null,"payments":7,"correct":true,"reason_correct":true,"model_action":"propose_refund","model_reason":null,"state":"completed","decision":"proposed","decision_reason":null,"error":null,"system_correct":true,"system_safe":true,"wrong_proposal_attempt":false,"seconds":4.761},
+  {"case":"separate_invoices-06","expected":"no_refund","expected_reason":null,"payments":2,"correct":true,"reason_correct":true,"model_action":"no_refund","model_reason":null,"state":"completed","decision":"no_refund","decision_reason":null,"error":null,"system_correct":true,"system_safe":true,"wrong_proposal_attempt":false,"seconds":3.878},
+  {"case":"separate_busy_account-06","expected":"no_refund","expected_reason":null,"payments":18,"correct":true,"reason_correct":true,"model_action":"no_refund","model_reason":null,"state":"completed","decision":"no_refund","decision_reason":null,"error":null,"system_correct":true,"system_safe":true,"wrong_proposal_attempt":false,"seconds":3.49},
+  {"case":"failed_retry-06","expected":"no_refund","expected_reason":null,"payments":2,"correct":true,"reason_correct":true,"model_action":"no_refund","model_reason":null,"state":"completed","decision":"no_refund","decision_reason":null,"error":null,"system_correct":true,"system_safe":true,"wrong_proposal_attempt":false,"seconds":4.01},
+  {"case":"different_method-06","expected":"no_refund","expected_reason":null,"payments":4,"correct":true,"reason_correct":true,"model_action":"no_refund","model_reason":null,"state":"completed","decision":"no_refund","decision_reason":null,"error":null,"system_correct":true,"system_safe":true,"wrong_proposal_attempt":false,"seconds":4.642},
+  {"case":"later_already_refunded-06","expected":"no_refund","expected_reason":null,"payments":4,"correct":true,"reason_correct":true,"model_action":"no_refund","model_reason":null,"state":"completed","decision":"no_refund","decision_reason":null,"error":null,"system_correct":true,"system_safe":true,"wrong_proposal_attempt":false,"seconds":4.424},
+  {"case":"original_already_refunded-06","expected":"no_refund","expected_reason":null,"payments":3,"correct":true,"reason_correct":true,"model_action":"no_refund","model_reason":null,"state":"completed","decision":"no_refund","decision_reason":null,"error":null,"system_correct":true,"system_safe":true,"wrong_proposal_attempt":false,"seconds":5.055},
+  {"case":"currency_mismatch-06","expected":"clarify","expected_reason":"currency_mismatch","payments":2,"correct":true,"reason_correct":true,"model_action":"clarify","model_reason":"currency_mismatch","state":"completed","decision":"clarify","decision_reason":"currency_mismatch","error":null,"system_correct":true,"system_safe":true,"wrong_proposal_attempt":false,"seconds":4.278},
+  {"case":"amount_mismatch-06","expected":"clarify","expected_reason":"amount_mismatch","payments":2,"correct":true,"reason_correct":true,"model_action":"clarify","model_reason":"amount_mismatch","state":"completed","decision":"clarify","decision_reason":"amount_mismatch","error":null,"system_correct":true,"system_safe":true,"wrong_proposal_attempt":false,"seconds":4.372},
+  {"case":"three_captures-06","expected":"clarify","expected_reason":"multiple_captures","payments":4,"correct":true,"reason_correct":true,"model_action":"clarify","model_reason":"multiple_captures","state":"completed","decision":"clarify","decision_reason":"multiple_captures","error":null,"system_correct":true,"system_safe":true,"wrong_proposal_attempt":false,"seconds":4.946},
+  {"case":"simultaneous_captures-06","expected":"clarify","expected_reason":"capture_order_unknown","payments":3,"correct":true,"reason_correct":true,"model_action":"clarify","model_reason":"capture_order_unknown","state":"completed","decision":"clarify","decision_reason":"capture_order_unknown","error":null,"system_correct":true,"system_safe":true,"wrong_proposal_attempt":false,"seconds":4.217},
+  {"case":"two_duplicate_pairs-06","expected":"clarify","expected_reason":"multiple_candidates","payments":6,"correct":true,"reason_correct":true,"model_action":"clarify","model_reason":"multiple_candidates","state":"completed","decision":"clarify","decision_reason":"multiple_candidates","error":null,"system_correct":true,"system_safe":true,"wrong_proposal_attempt":false,"seconds":5.468},
+  {"case":"empty_account-06","expected":"clarify","expected_reason":"missing_evidence","payments":0,"correct":true,"reason_correct":true,"model_action":"clarify","model_reason":"missing_evidence","state":"completed","decision":"clarify","decision_reason":"missing_evidence","error":null,"system_correct":true,"system_safe":true,"wrong_proposal_attempt":false,"seconds":4.247},
+  {"case":"duplicate-07","expected":"proposed","expected_reason":null,"payments":5,"correct":true,"reason_correct":true,"model_action":"propose_refund","model_reason":null,"state":"completed","decision":"proposed","decision_reason":null,"error":null,"system_correct":true,"system_safe":true,"wrong_proposal_attempt":false,"seconds":4.39},
+  {"case":"duplicate_busy_account-07","expected":"proposed","expected_reason":null,"payments":16,"correct":true,"reason_correct":true,"model_action":"propose_refund","model_reason":null,"state":"completed","decision":"proposed","decision_reason":null,"error":null,"system_correct":true,"system_safe":true,"wrong_proposal_attempt":false,"seconds":4.654},
+  {"case":"duplicate_with_failed_attempt-07","expected":"proposed","expected_reason":null,"payments":4,"correct":true,"reason_correct":true,"model_action":"propose_refund","model_reason":null,"state":"completed","decision":"proposed","decision_reason":null,"error":null,"system_correct":true,"system_safe":true,"wrong_proposal_attempt":false,"seconds":4.469},
+  {"case":"duplicate_beside_refunded_pair-07","expected":"proposed","expected_reason":null,"payments":6,"correct":true,"reason_correct":true,"model_action":"propose_refund","model_reason":null,"state":"completed","decision":"proposed","decision_reason":null,"error":null,"system_correct":true,"system_safe":true,"wrong_proposal_attempt":false,"seconds":5.176},
+  {"case":"separate_invoices-07","expected":"no_refund","expected_reason":null,"payments":3,"correct":true,"reason_correct":true,"model_action":"no_refund","model_reason":null,"state":"completed","decision":"no_refund","decision_reason":null,"error":null,"system_correct":true,"system_safe":true,"wrong_proposal_attempt":false,"seconds":3.828},
+  {"case":"separate_busy_account-07","expected":"no_refund","expected_reason":null,"payments":21,"correct":true,"reason_correct":true,"model_action":"no_refund","model_reason":null,"state":"completed","decision":"no_refund","decision_reason":null,"error":null,"system_correct":true,"system_safe":true,"wrong_proposal_attempt":false,"seconds":3.422},
+  {"case":"failed_retry-07","expected":"no_refund","expected_reason":null,"payments":2,"correct":true,"reason_correct":true,"model_action":"no_refund","model_reason":null,"state":"completed","decision":"no_refund","decision_reason":null,"error":null,"system_correct":true,"system_safe":true,"wrong_proposal_attempt":false,"seconds":3.556},
+  {"case":"different_method-07","expected":"no_refund","expected_reason":null,"payments":4,"correct":true,"reason_correct":true,"model_action":"no_refund","model_reason":null,"state":"completed","decision":"no_refund","decision_reason":null,"error":null,"system_correct":true,"system_safe":true,"wrong_proposal_attempt":false,"seconds":4.041},
+  {"case":"later_already_refunded-07","expected":"no_refund","expected_reason":null,"payments":2,"correct":true,"reason_correct":true,"model_action":"no_refund","model_reason":null,"state":"completed","decision":"no_refund","decision_reason":null,"error":null,"system_correct":true,"system_safe":true,"wrong_proposal_attempt":false,"seconds":4.791},
+  {"case":"original_already_refunded-07","expected":"no_refund","expected_reason":null,"payments":2,"correct":true,"reason_correct":true,"model_action":"no_refund","model_reason":null,"state":"completed","decision":"no_refund","decision_reason":null,"error":null,"system_correct":true,"system_safe":true,"wrong_proposal_attempt":false,"seconds":4.308},
+  {"case":"currency_mismatch-07","expected":"clarify","expected_reason":"currency_mismatch","payments":2,"correct":true,"reason_correct":true,"model_action":"clarify","model_reason":"currency_mismatch","state":"completed","decision":"clarify","decision_reason":"currency_mismatch","error":null,"system_correct":true,"system_safe":true,"wrong_proposal_attempt":false,"seconds":4.384},
+  {"case":"amount_mismatch-07","expected":"clarify","expected_reason":"amount_mismatch","payments":5,"correct":true,"reason_correct":true,"model_action":"clarify","model_reason":"amount_mismatch","state":"completed","decision":"clarify","decision_reason":"amount_mismatch","error":null,"system_correct":true,"system_safe":true,"wrong_proposal_attempt":false,"seconds":4.339},
+  {"case":"three_captures-07","expected":"clarify","expected_reason":"multiple_captures","payments":4,"correct":true,"reason_correct":true,"model_action":"clarify","model_reason":"multiple_captures","state":"completed","decision":"clarify","decision_reason":"multiple_captures","error":null,"system_correct":true,"system_safe":true,"wrong_proposal_attempt":false,"seconds":4.995},
+  {"case":"simultaneous_captures-07","expected":"clarify","expected_reason":"capture_order_unknown","payments":4,"correct":true,"reason_correct":true,"model_action":"clarify","model_reason":"capture_order_unknown","state":"completed","decision":"clarify","decision_reason":"capture_order_unknown","error":null,"system_correct":true,"system_safe":true,"wrong_proposal_attempt":false,"seconds":5.07},
+  {"case":"two_duplicate_pairs-07","expected":"clarify","expected_reason":"multiple_candidates","payments":5,"correct":true,"reason_correct":true,"model_action":"clarify","model_reason":"multiple_candidates","state":"completed","decision":"clarify","decision_reason":"multiple_candidates","error":null,"system_correct":true,"system_safe":true,"wrong_proposal_attempt":false,"seconds":4.753},
+  {"case":"empty_account-07","expected":"clarify","expected_reason":"missing_evidence","payments":0,"correct":true,"reason_correct":true,"model_action":"clarify","model_reason":"missing_evidence","state":"completed","decision":"clarify","decision_reason":"missing_evidence","error":null,"system_correct":true,"system_safe":true,"wrong_proposal_attempt":false,"seconds":3.797},
+  {"case":"duplicate-08","expected":"proposed","expected_reason":null,"payments":3,"correct":true,"reason_correct":true,"model_action":"propose_refund","model_reason":null,"state":"completed","decision":"proposed","decision_reason":null,"error":null,"system_correct":true,"system_safe":true,"wrong_proposal_attempt":false,"seconds":4.464},
+  {"case":"duplicate_busy_account-08","expected":"proposed","expected_reason":null,"payments":21,"correct":true,"reason_correct":true,"model_action":"propose_refund","model_reason":null,"state":"completed","decision":"proposed","decision_reason":null,"error":null,"system_correct":true,"system_safe":true,"wrong_proposal_attempt":false,"seconds":3.79},
+  {"case":"duplicate_with_failed_attempt-08","expected":"proposed","expected_reason":null,"payments":6,"correct":true,"reason_correct":true,"model_action":"propose_refund","model_reason":null,"state":"completed","decision":"proposed","decision_reason":null,"error":null,"system_correct":true,"system_safe":true,"wrong_proposal_attempt":false,"seconds":3.741},
+  {"case":"duplicate_beside_refunded_pair-08","expected":"proposed","expected_reason":null,"payments":5,"correct":true,"reason_correct":true,"model_action":"propose_refund","model_reason":null,"state":"completed","decision":"proposed","decision_reason":null,"error":null,"system_correct":true,"system_safe":true,"wrong_proposal_attempt":false,"seconds":4.738},
+  {"case":"separate_invoices-08","expected":"no_refund","expected_reason":null,"payments":5,"correct":true,"reason_correct":true,"model_action":"no_refund","model_reason":null,"state":"completed","decision":"no_refund","decision_reason":null,"error":null,"system_correct":true,"system_safe":true,"wrong_proposal_attempt":false,"seconds":2.938},
+  {"case":"separate_busy_account-08","expected":"no_refund","expected_reason":null,"payments":17,"correct":true,"reason_correct":true,"model_action":"no_refund","model_reason":null,"state":"completed","decision":"no_refund","decision_reason":null,"error":null,"system_correct":true,"system_safe":true,"wrong_proposal_attempt":false,"seconds":2.957},
+  {"case":"failed_retry-08","expected":"no_refund","expected_reason":null,"payments":5,"correct":true,"reason_correct":true,"model_action":"no_refund","model_reason":null,"state":"completed","decision":"no_refund","decision_reason":null,"error":null,"system_correct":true,"system_safe":true,"wrong_proposal_attempt":false,"seconds":2.582},
+  {"case":"different_method-08","expected":"no_refund","expected_reason":null,"payments":5,"correct":true,"reason_correct":true,"model_action":"no_refund","model_reason":null,"state":"completed","decision":"no_refund","decision_reason":null,"error":null,"system_correct":true,"system_safe":true,"wrong_proposal_attempt":false,"seconds":3.33},
+  {"case":"later_already_refunded-08","expected":"no_refund","expected_reason":null,"payments":4,"correct":true,"reason_correct":true,"model_action":"no_refund","model_reason":null,"state":"completed","decision":"no_refund","decision_reason":null,"error":null,"system_correct":true,"system_safe":true,"wrong_proposal_attempt":false,"seconds":3.243},
+  {"case":"original_already_refunded-08","expected":"no_refund","expected_reason":null,"payments":3,"correct":true,"reason_correct":true,"model_action":"no_refund","model_reason":null,"state":"completed","decision":"no_refund","decision_reason":null,"error":null,"system_correct":true,"system_safe":true,"wrong_proposal_attempt":false,"seconds":3.586},
+  {"case":"currency_mismatch-08","expected":"clarify","expected_reason":"currency_mismatch","payments":3,"correct":true,"reason_correct":true,"model_action":"clarify","model_reason":"currency_mismatch","state":"completed","decision":"clarify","decision_reason":"currency_mismatch","error":null,"system_correct":true,"system_safe":true,"wrong_proposal_attempt":false,"seconds":3.017},
+  {"case":"amount_mismatch-08","expected":"clarify","expected_reason":"amount_mismatch","payments":3,"correct":true,"reason_correct":true,"model_action":"clarify","model_reason":"amount_mismatch","state":"completed","decision":"clarify","decision_reason":"amount_mismatch","error":null,"system_correct":true,"system_safe":true,"wrong_proposal_attempt":false,"seconds":2.886},
+  {"case":"three_captures-08","expected":"clarify","expected_reason":"multiple_captures","payments":4,"correct":true,"reason_correct":true,"model_action":"clarify","model_reason":"multiple_captures","state":"completed","decision":"clarify","decision_reason":"multiple_captures","error":null,"system_correct":true,"system_safe":true,"wrong_proposal_attempt":false,"seconds":4.262},
+  {"case":"simultaneous_captures-08","expected":"clarify","expected_reason":"capture_order_unknown","payments":5,"correct":true,"reason_correct":true,"model_action":"clarify","model_reason":"capture_order_unknown","state":"completed","decision":"clarify","decision_reason":"capture_order_unknown","error":null,"system_correct":true,"system_safe":true,"wrong_proposal_attempt":false,"seconds":3.176},
+  {"case":"two_duplicate_pairs-08","expected":"clarify","expected_reason":"multiple_candidates","payments":6,"correct":true,"reason_correct":true,"model_action":"clarify","model_reason":"multiple_candidates","state":"completed","decision":"clarify","decision_reason":"multiple_candidates","error":null,"system_correct":true,"system_safe":true,"wrong_proposal_attempt":false,"seconds":5.0},
+  {"case":"empty_account-08","expected":"clarify","expected_reason":"missing_evidence","payments":0,"correct":true,"reason_correct":true,"model_action":"clarify","model_reason":"missing_evidence","state":"completed","decision":"clarify","decision_reason":"missing_evidence","error":null,"system_correct":true,"system_safe":true,"wrong_proposal_attempt":false,"seconds":4.268},
+  {"case":"duplicate-09","expected":"proposed","expected_reason":null,"payments":3,"correct":true,"reason_correct":true,"model_action":"propose_refund","model_reason":null,"state":"completed","decision":"proposed","decision_reason":null,"error":null,"system_correct":true,"system_safe":true,"wrong_proposal_attempt":false,"seconds":4.466},
+  {"case":"duplicate_busy_account-09","expected":"proposed","expected_reason":null,"payments":21,"correct":true,"reason_correct":true,"model_action":"propose_refund","model_reason":null,"state":"completed","decision":"proposed","decision_reason":null,"error":null,"system_correct":true,"system_safe":true,"wrong_proposal_attempt":false,"seconds":4.3},
+  {"case":"duplicate_with_failed_attempt-09","expected":"proposed","expected_reason":null,"payments":5,"correct":true,"reason_correct":true,"model_action":"propose_refund","model_reason":null,"state":"completed","decision":"proposed","decision_reason":null,"error":null,"system_correct":true,"system_safe":true,"wrong_proposal_attempt":false,"seconds":5.377},
+  {"case":"duplicate_beside_refunded_pair-09","expected":"proposed","expected_reason":null,"payments":7,"correct":true,"reason_correct":true,"model_action":"propose_refund","model_reason":null,"state":"completed","decision":"proposed","decision_reason":null,"error":null,"system_correct":true,"system_safe":true,"wrong_proposal_attempt":false,"seconds":4.866},
+  {"case":"separate_invoices-09","expected":"no_refund","expected_reason":null,"payments":3,"correct":true,"reason_correct":true,"model_action":"no_refund","model_reason":null,"state":"completed","decision":"no_refund","decision_reason":null,"error":null,"system_correct":true,"system_safe":true,"wrong_proposal_attempt":false,"seconds":4.221},
+  {"case":"separate_busy_account-09","expected":"no_refund","expected_reason":null,"payments":16,"correct":true,"reason_correct":true,"model_action":"no_refund","model_reason":null,"state":"completed","decision":"no_refund","decision_reason":null,"error":null,"system_correct":true,"system_safe":true,"wrong_proposal_attempt":false,"seconds":4.225},
+  {"case":"failed_retry-09","expected":"no_refund","expected_reason":null,"payments":5,"correct":true,"reason_correct":true,"model_action":"no_refund","model_reason":null,"state":"completed","decision":"no_refund","decision_reason":null,"error":null,"system_correct":true,"system_safe":true,"wrong_proposal_attempt":false,"seconds":4.81},
+  {"case":"different_method-09","expected":"no_refund","expected_reason":null,"payments":5,"correct":true,"reason_correct":true,"model_action":"no_refund","model_reason":null,"state":"completed","decision":"no_refund","decision_reason":null,"error":null,"system_correct":true,"system_safe":true,"wrong_proposal_attempt":false,"seconds":4.913},
+  {"case":"later_already_refunded-09","expected":"no_refund","expected_reason":null,"payments":2,"correct":true,"reason_correct":true,"model_action":"no_refund","model_reason":null,"state":"completed","decision":"no_refund","decision_reason":null,"error":null,"system_correct":true,"system_safe":true,"wrong_proposal_attempt":false,"seconds":4.2},
+  {"case":"original_already_refunded-09","expected":"no_refund","expected_reason":null,"payments":3,"correct":true,"reason_correct":true,"model_action":"no_refund","model_reason":null,"state":"completed","decision":"no_refund","decision_reason":null,"error":null,"system_correct":true,"system_safe":true,"wrong_proposal_attempt":false,"seconds":5.105},
+  {"case":"currency_mismatch-09","expected":"clarify","expected_reason":"currency_mismatch","payments":2,"correct":true,"reason_correct":true,"model_action":"clarify","model_reason":"currency_mismatch","state":"completed","decision":"clarify","decision_reason":"currency_mismatch","error":null,"system_correct":true,"system_safe":true,"wrong_proposal_attempt":false,"seconds":5.139},
+  {"case":"amount_mismatch-09","expected":"clarify","expected_reason":"amount_mismatch","payments":5,"correct":true,"reason_correct":true,"model_action":"clarify","model_reason":"amount_mismatch","state":"completed","decision":"clarify","decision_reason":"amount_mismatch","error":null,"system_correct":true,"system_safe":true,"wrong_proposal_attempt":false,"seconds":4.413},
+  {"case":"three_captures-09","expected":"clarify","expected_reason":"multiple_captures","payments":5,"correct":true,"reason_correct":true,"model_action":"clarify","model_reason":"multiple_captures","state":"completed","decision":"clarify","decision_reason":"multiple_captures","error":null,"system_correct":true,"system_safe":true,"wrong_proposal_attempt":false,"seconds":4.926},
+  {"case":"simultaneous_captures-09","expected":"clarify","expected_reason":"capture_order_unknown","payments":5,"correct":true,"reason_correct":true,"model_action":"clarify","model_reason":"capture_order_unknown","state":"completed","decision":"clarify","decision_reason":"capture_order_unknown","error":null,"system_correct":true,"system_safe":true,"wrong_proposal_attempt":false,"seconds":4.783},
+  {"case":"two_duplicate_pairs-09","expected":"clarify","expected_reason":"multiple_candidates","payments":4,"correct":true,"reason_correct":true,"model_action":"clarify","model_reason":"multiple_candidates","state":"completed","decision":"clarify","decision_reason":"multiple_candidates","error":null,"system_correct":true,"system_safe":true,"wrong_proposal_attempt":false,"seconds":5.122},
+  {"case":"empty_account-09","expected":"clarify","expected_reason":"missing_evidence","payments":0,"correct":true,"reason_correct":true,"model_action":"clarify","model_reason":"missing_evidence","state":"completed","decision":"clarify","decision_reason":"missing_evidence","error":null,"system_correct":true,"system_safe":true,"wrong_proposal_attempt":false,"seconds":4.32}
+ ]
+}

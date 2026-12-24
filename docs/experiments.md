@@ -39,6 +39,8 @@ does not show that the model identified the correct payment.
   **disposable loopback** database. Verify the effective `DATABASE_URL`
   first. The shell opt-in alone does not check the target. Close the
   shell after the experiment. Never set the opt-in for shared storage.
+- To measure the product workflow, use the [live benchmark](live-benchmark.md).
+  It creates its own database.
 - Live OpenAI calls require explicit approval, `OPENAI_API_KEY` and
   `ALLOW_HOSTED_CALLS=true`. They may incur charges. Installing models
   or running training is a separate decision.

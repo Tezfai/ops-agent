@@ -14,7 +14,7 @@ def main() -> int:
             response = model.client.responses.create(
                 model=model.model,
                 input="Reply with OK.",
-                max_output_tokens=32,
+                max_output_tokens=256,
                 store=False,
             )
         if response.status != "completed" or not response.output_text.strip():

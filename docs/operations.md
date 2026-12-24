@@ -192,7 +192,7 @@ to preserve the volume. The Linux host commands await a native Linux run.
 
 ## Read the signals
 
-The [Ollama timing sample](owner-setup.md#local-inference-results) measures
+The [live benchmark](live-benchmark.md) and [Ollama timing sample](owner-setup.md#local-inference-results) measure
 `runs.finished_at - runs.created_at`. It includes queueing and worker
 processing, excludes human review, and differs from individual provider
 call duration and case resolution time. For a repeat, record model

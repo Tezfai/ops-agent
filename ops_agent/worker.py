@@ -21,6 +21,8 @@ from ops_agent.runtime_access import permissions_ok
 from ops_agent.settings import Settings, load_settings
 
 LEASE = timedelta(seconds=30)
+# Stay below the 90-second worker silence alert.
+LOCAL_CALL_SECONDS = 75
 
 
 @dataclass(frozen=True)
@@ -154,7 +156,7 @@ def reserve_call(session: Session, run: Run, step: int, settings: Settings) -> f
         # Another worker is using the local GPU. Yield this claim for a later poll.
         run.lease_until = min(now + timedelta(seconds=2), run.deadline)
         return None
-    seconds = min(30 if hosted else 60, (run.deadline - now).total_seconds() - 2)
+    seconds = min(30 if hosted else LOCAL_CALL_SECONDS, (run.deadline - now).total_seconds() - 2)
     if seconds <= 0:
         raise providers.ProviderFailure("deadline_exceeded")
     run.lease_until = min(now + timedelta(seconds=seconds + 2), run.deadline)
@@ -179,9 +181,10 @@ def execute(engine, job: Claim, model: Model | None, settings: Settings, *, tran
                     history: list[dict] = [{"request": item.request}]
                     if previous:
                         history.append({"payments": previous.evidence, "complete": True})
-                    cutoff = None
+                    cutoff = known = None
                 else:
                     history = providers.conversation(previous)
+                    known = providers.references(previous.evidence or []) if previous else None
                     cutoff = reserve_call(session, run, step, settings)
                     if cutoff is None:
                         return
@@ -200,7 +203,7 @@ def execute(engine, job: Claim, model: Model | None, settings: Settings, *, tran
             else:
                 if started >= cutoff:
                     raise TimeoutError
-                turn = providers.invoke(target, history, settings, cutoff - started, transport)
+                turn = providers.invoke(target, history, settings, cutoff - started, transport, known)
         except providers.ProviderFailure as exc:
             error = str(exc)
         except TimeoutError:

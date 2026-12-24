@@ -148,7 +148,7 @@ test(scenario, async ({ page, browser }) => {
     investigation,
     local ? "fixture-local" : "scripted-v1",
     "Not yet reported",
-    local ? "investigation-v2" : "investigation-v1",
+    local ? "investigation-v3" : "investigation-v1",
     "local-demo:analyst",
     local ? "fixture-v1" : null,
   );
@@ -163,7 +163,7 @@ test(scenario, async ({ page, browser }) => {
     investigation,
     local ? "fixture-local" : "scripted-v1",
     local ? "reported-local" : "scripted-v1",
-    local ? "investigation-v2" : "investigation-v1",
+    local ? "investigation-v3" : "investigation-v1",
     "local-demo:analyst",
     local ? "fixture-v1" : null,
   );

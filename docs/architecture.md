@@ -111,7 +111,8 @@ and reverses their order, the first refund remains the sole receipt.
 
 The [gateway](../ops_agent/gateway.py) constructs a time-ordered snapshot.
 The [provider](../ops_agent/providers.py) receives just the bounded facts
-for its turn. The worker rejects duplicate JSON keys in an envelope,
+for its turn, and each turn accepts one kind of answer. The second turn's
+structured action becomes a gateway call only after it names a listed payment. The worker rejects duplicate JSON keys in an envelope,
 tool arguments or a final decision before applying the requested action.
 The [worker](../ops_agent/worker.py) then locks and rereads the evidence.
 
@@ -237,6 +238,7 @@ See the [run measurements](owner-setup.md#local-inference-results).
   investigation path.
 
 The separate [local inference check](owner-setup.md#local-inference-results)
-used real Qwen3 4B inference on synthetic data. Routine tests still use
-fixtures. Live identity, deployed network boundaries, remote database
-recovery and hosted inference still need separate verification.
+used real Qwen3 4B inference on synthetic data. The [live benchmark](live-benchmark.md)
+adds hosted and local inference through the full workflow. Routine tests still
+use fixtures. Live identity, deployed network boundaries and remote database
+recovery still need separate verification.

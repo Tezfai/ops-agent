@@ -1,6 +1,7 @@
 # Why the QLoRA adapter stayed experimental
 
-> **Looking for the live agent?** The [December 24 Ollama test](owner-setup.md#local-inference-results)
+> **Looking for the live agent?** Start with the [live benchmark](live-benchmark.md).
+> The earlier [December 24 Ollama test](owner-setup.md#local-inference-results)
 > used the installed Qwen3 4B model with the application worker. Its five
 > synthetic scenarios are separate from the matched adapter study below.
 > The results cannot be combined into one accuracy figure.

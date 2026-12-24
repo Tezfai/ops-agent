@@ -1555,7 +1555,7 @@ def test_external_provider_end_to_end(database, client, monkeypatch, name):
     assert client.post(path + "/runs", json={"provider": name}, headers=ANALYST).json()["status_url"] == url
     assert client.post(path + "/runs", json={"provider": "mock"}, headers=ANALYST).status_code == 409
     before = client.get(url).json()
-    assert (before["provider"], before["prompt_version"], before["provider_calls"]) == (name, "investigation-v2", [])
+    assert (before["provider"], before["prompt_version"], before["provider_calls"]) == (name, "investigation-v3", [])
     assert before["requested_revision"] == (config.small_model_revision if name == "local" else None)
     assert before["requested_model"] == (config.small_model if name == "local" else config.openai_model)
     deadline = datetime.fromisoformat(before["deadline"]) - datetime.fromisoformat(before["created_at"])
@@ -1569,7 +1569,9 @@ def test_external_provider_end_to_end(database, client, monkeypatch, name):
             return wire_reply(name, "list_payments")
         usage = ({"prompt_tokens": 40, "completion_tokens": 9} if name == "local"
                  else {"input_tokens": 40, "output_tokens": 9})
-        return wire_reply(name, "propose_refund", json.dumps({"payment_id": target}), identifier="propose", usage=usage)
+        answer = {"answer": "P2"} if name == "local" else {
+            "checks": [], "duplicate_payments": ["P2"], "decision": "propose_refund", "payment": "P2", "reason": None}
+        return wire_reply(name, content=json.dumps(answer), usage=usage)
 
     assert worker.work_once(engine, config, transport=httpx.MockTransport(respond))
     result = client.get(url).json()
@@ -1583,26 +1585,36 @@ def test_external_provider_end_to_end(database, client, monkeypatch, name):
         assert b"local-demo:analyst" not in req.content and b"approve_refund" not in req.content
         body = json.loads(req.content)
         assert body["model"] == result["requested_model"]
-        assert [tool.get("function", tool)["name"] for tool in body["tools"]] == ["list_payments", "propose_refund"]
+        # One kind of answer per turn. Offering both let a hosted model return a decision and a proposal together.
+        deciding = req is requests[1]
+        offered = [tool.get("function", tool)["name"] for tool in body.get("tools", [])]
+        assert offered == ([] if deciding else ["list_payments"])
+        assert ("response_format" in body or "text" in body) == deciding
+        instructions = providers.INSTRUCTIONS if deciding else providers.LIST_INSTRUCTIONS
         if name == "local":
             assert str(req.url) == config.small_model_base_url + "/chat/completions"
             assert "authorization" not in req.headers and body["max_tokens"] == 256
-            assert body["messages"][0]["content"] == providers.INSTRUCTIONS
+            assert body["messages"][0]["content"] == (providers.LOCAL_INSTRUCTIONS if deciding else instructions)
+            if deciding:
+                allowed = body["response_format"]["json_schema"]["schema"]["properties"]["answer"]["enum"]
+                assert {"no_refund", "multiple_captures", "P1", "P4"} <= set(allowed) and "P5" not in allowed
         else:
             assert str(req.url) == "https://api.openai.com/v1/responses"
             assert req.headers["authorization"] == "Bearer test-key-never-log"
-            assert body["instructions"] == providers.INSTRUCTIONS and body["store"] is False
-            assert body["max_output_tokens"] == 500 and body["parallel_tool_calls"] is False
-            assert body["text"]["format"]["schema"]["required"] == ["decision", "reason"]
-    assert target.encode() not in requests[0].content
+            assert body["instructions"] == instructions and body["store"] is False
+            assert body["max_output_tokens"] == providers.MAX_HOSTED_TOKENS
+    # Internal payment and invoice IDs never leave the server.
+    assert all(target.encode() not in req.content for req in requests)
     second = json.loads(requests[1].content)
     output = (second["messages"][-1]["content"] if name == "local" else second["input"][-1]["output"])
     facts = json.loads(output)
-    assert facts["complete"] and target in {p["id"] for p in facts["payments"]}
+    assert facts["complete"] and [i["captured_count"] for i in facts["invoices"]] == [2, 1, 1]
+    assert [p["payment"] for p in facts["invoices"][0]["payments"]] == ["P1", "P2"]
     first_call, last_call = result["provider_calls"]
     assert first_call["duration_ms"] >= 0 and first_call["input_tokens"] is first_call["output_tokens"] is None
     assert (last_call["input_tokens"], last_call["output_tokens"]) == (40, 9)
-    assert last_call["finish_reason"] == ("tool_calls" if name == "local" else "completed")
+    assert last_call["finish_reason"] == ("stop" if name == "local" else "completed")
+    assert [event["tool"] for event in result["events"]] == ["list_payments", "propose_refund"]
     assert pending_count(engine) == 1 and refund_count(engine) == 0
     assert approve(client, result["proposal_id"]).status_code == 200
     assert refund_count(engine) == 1 and client.get(url).json() == result
@@ -1620,6 +1632,13 @@ def test_external_provider_end_to_end(database, client, monkeypatch, name):
     ("openai", '{"decision":"clarify","reason":"missing_evidence"}', "clarify", "missing_evidence"),
     ("openai", '{"decision":"proposed"}', None, "malformed_response"),
     ("local", '{"decision":"no_refund","message":"untrusted"}', None, "malformed_response"),
+    ("openai", '{"decision":"propose_refund","payment":"P99","reason":null}', None, "malformed_response"),
+    ("local", '{"decision":"propose_refund","payment":null,"reason":null}', None, "malformed_response"),
+    ("local", '{"answer":"no_refund"}', "no_refund", None),
+    ("local", '{"answer":"multiple_captures"}', "clarify", "multiple_captures"),
+    ("local", '{"answer":"P99"}', None, "malformed_response"),
+    ("local", '{"answer":["P1"]}', None, "malformed_response"),
+    ("openai", '{"decision":"clarify","payment":"P2","reason":"multiple_captures"}', None, "malformed_response"),
 ])
 def test_external_decisions(database, client, monkeypatch, name, reply, decision, reason):
     engine, _ = database

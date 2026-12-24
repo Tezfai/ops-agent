@@ -182,6 +182,11 @@ def test_hosted_scope_and_total_request_timeout():
                                         "content": [{"type": "refusal", "refusal": "secret"}]}]}, "provider_refused"),
     ({"status": "completed", "output": [{"type": "function_call"}, {"type": "message"}]}, "malformed_response"),
     ({"status": "completed", "output": [{"type": "reasoning", "summary": "secret"}]}, "malformed_response"),
+    # Observed live with investigation-v2: a valid decision beside a contradicting proposal.
+    ({"status": "completed", "output": [
+        {"type": "message", "role": "assistant", "content": [
+            {"type": "output_text", "text": '{"decision":"clarify","reason":"multiple_captures"}'}]},
+        {"type": "function_call", "call_id": "a", "name": "propose_refund", "arguments": "{}"}]}, "malformed_response"),
 ])
 def test_hosted_incomplete_or_untrusted_outputs(envelope, reason):
     with pytest.raises(providers.ProviderFailure) as failure:

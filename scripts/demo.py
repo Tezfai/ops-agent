@@ -8,9 +8,10 @@ import sys
 import threading
 import time
 
+import httpx
 import uvicorn
 
-from ops_agent.settings import SETTING_NAMES, clear_libpq_environment
+from ops_agent.settings import SETTING_NAMES, clear_libpq_environment, load_settings
 from scripts.local_checks import ROOT, docker, gate_environment, local_context, postgres
 
 
@@ -23,6 +24,31 @@ def configure(db, password):
         os.environ.pop(key, None)
     os.environ.update(DATABASE_URL=settings["DATABASE_URL"], PYTHON_DOTENV_DISABLED="1",
                       APP_ENV="local", AUTH_MODE="local_demo", MODEL_PROVIDER="mock", ALLOW_HOSTED_CALLS="false")
+
+
+def provider_environment(provider, *, model=None, max_tokens=None, max_calls=10):
+    """Take only the selected provider's settings from the owner's configuration."""
+    owner = load_settings()
+    chosen = {"MODEL_PROVIDER": provider, "ALLOW_HOSTED_CALLS": "false"}
+    if provider == "openai":
+        if not owner.openai_api_key:
+            raise SystemExit("Set OPENAI_API_KEY in the ignored .env first.")
+        chosen.update(ALLOW_HOSTED_CALLS="true", OPENAI_API_KEY=owner.openai_api_key.reveal(),
+                      OPENAI_MODEL=model or owner.openai_model, HOSTED_DAILY_CALL_LIMIT=str(max_calls))
+    elif provider == "local":
+        try:
+            with httpx.Client(base_url="http://127.0.0.1:11434", trust_env=False, timeout=10) as client:
+                models = client.get("/api/tags").raise_for_status().json()["models"]
+        except httpx.HTTPError:
+            raise SystemExit("Start the local Ollama server on port 11434 first.") from None
+        name = model or owner.small_model
+        digest = next((m["digest"] for m in models if m["name"] == name), None)
+        if digest is None:
+            raise SystemExit("That model is not installed in the local Ollama server.")
+        chosen.update(SMALL_MODEL=name, SMALL_MODEL_REVISION=digest,
+                      SMALL_MODEL_BASE_URL="http://127.0.0.1:11434/v1",
+                      SMALL_MODEL_MAX_TOKENS=str(max_tokens or owner.small_model_max_tokens))
+    return chosen
 
 
 def run_browser(url, rehearsal_id, capture):
@@ -76,7 +102,14 @@ def main():
     parser.add_argument("--port", type=int, default=8000, help="Local port for a manual walkthrough")
     parser.add_argument("--check", action="store_true", help="Run the Playwright walkthrough on a fresh port and exit")
     parser.add_argument("--capture", action="store_true", help="Save rehearsal screenshots under web/preview")
+    parser.add_argument("--provider", choices=("mock", "local", "openai"), default="mock",
+                        help="Real inference is opt-in. The scripted model stays the default.")
+    parser.add_argument("--allow-billable", action="store_true", help="Required for the openai provider")
     args = parser.parse_args()
+    if args.check and args.provider != "mock":
+        parser.error("The rehearsal always uses the scripted model")
+    if args.provider == "openai" and not args.allow_billable:
+        parser.error("OpenAI calls are billable. Add --allow-billable to authorize them.")
     if args.capture and not args.check:
         parser.error("--capture requires --check")
     if not 1 <= args.port <= 65535:
@@ -90,12 +123,16 @@ def main():
             raise SystemExit("Demo port unavailable. Use --port with an available loopback port.") from None
         local_context()
         password = secrets.token_hex(32)
+        # Read before configure() isolates this process from project settings.
+        chosen = {} if args.provider == "mock" else provider_environment(args.provider)
         print("Preparing disposable PostgreSQL and synthetic payments...", flush=True)
         with postgres(password) as db:
             configure(db, password)
             for module in ("scripts.migrate", "scripts.seed"):
                 if subprocess.run([sys.executable, "-B", "-m", module], cwd=ROOT).returncode:
                     raise SystemExit("Demo database preparation failed.")
+            # Migration and seeding above never receive provider settings.
+            os.environ.update(chosen)
             serve(sock, args)
 
 

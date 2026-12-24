@@ -7,7 +7,7 @@ from sqlalchemy import text
 from ops_agent.settings import Settings
 
 POLL_SECONDS = 5
-# Each external provider turn has a 60 s ceiling. Refresh before sending.
+# Each external provider turn has a 75 s ceiling. Refresh before sending.
 MAX_SILENCE_SECONDS = 90
 MAX_QUEUE_SECONDS = 30
 LEASE_GRACE_SECONDS = 10

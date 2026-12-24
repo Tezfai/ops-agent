@@ -63,7 +63,11 @@
 - Read [Resume here](docs/implementation-status.md#resume-here) and the plan
   in OPS_AGENT_BUILD_GUIDE.md first. Work on one authorized feature at a time.
   Stop for owner review before starting the next one.
-- For local AI questions, consult the [Ollama measurements](docs/owner-setup.md#local-inference-results).
+- For model questions, start with the [live benchmark](docs/live-benchmark.md).
+  Never run it in CI. Tune on `dev` only, report `final` for frozen code, and
+  keep model mistakes visible even when the backend blocks them. Paid runs
+  need the owner's approval and `--allow-billable`.
+- For earlier local AI results, consult the [Ollama measurements](docs/owner-setup.md#local-inference-results).
   Distinguish the scripted demo, opt-in live tests and archived QLoRA
   validation. Keep overlapping cases and unsuccessful configurations visible.
 - End every completed task with a copy-ready Copilot review prompt tailored

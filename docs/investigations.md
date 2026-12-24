@@ -213,7 +213,8 @@ requires the existing version, identity and approval idempotency checks.
 
 ## Provider calls
 
-**Live timing example.** The [December 24 API run](owner-setup.md#five-case-api-check)
+**Live timing example.** The [benchmark](live-benchmark.md#results) records
+current timings. The earlier [December 24 API run](owner-setup.md#five-case-api-check)
 took 27.923–40.121 seconds per investigation. The earlier PowerShell
 example stops polling after 30 seconds. If still active, read the same
 status URL again. A client wait ending, `provider_timeout` and
@@ -221,8 +222,8 @@ status URL again. A client wait ending, `provider_timeout` and
 a failed or timed-out provider turn.
 
 The [owner checklist](owner-setup.md) covers setup. Use the persistent
-development launcher for optional providers. The temporary demo always
-selects the built-in scripted provider.
+development launcher or `python -B -m scripts.demo --provider ...` for
+optional providers. The temporary demo defaults to the scripted provider.
 The optional provider must match `MODEL_PROVIDER` on the API and worker.
 An empty request uses the configured default for mock or local. Hosted
 inference requires `{"provider":"openai"}`, enabled settings and the seeded
@@ -232,12 +233,15 @@ settings return 503 and a case outside hosted scope returns 403. Models,
 URLs, revisions and prompt overrides supplied by clients are rejected.
 An explicit `{"provider":"mock"}` always selects the built-in provider.
 
-External runs pin `investigation-v2`. The worker uses a fixed user message
-and requests one payment list. For the second turn it reconstructs a
-matching tool call and result from committed evidence. Both providers see
-the same synthetic payment and invoice references, capture times, status,
-amounts, currencies, invoice totals, method groups, refund flags and
-completeness. They receive no original request text, customer name, raw
+External runs pin `investigation-v3`. Each turn allows one kind of answer.
+The first offers only `list_payments`. The second offers no tools and
+requires a structured action, which the worker converts into the existing
+`propose_refund` call or a decision. Offering both together in v2 let a
+model [contradict itself](live-benchmark.md#what-was-broken). Payments are
+grouped by invoice with a captured count and short names such as `P2`. Both
+providers see the same capture times, status, amounts, currencies, invoice
+totals, method groups, refund flags and completeness. Database IDs stay on
+the server. The local model gets shorter rules and a single answer field. They receive no original request text, customer name, raw
 payment method or identity from the case. The backend accepts only a
 strict decision or a single allowed tool call. A proposal requires an
 observed payment, fresh evidence and backend eligibility.
@@ -245,8 +249,9 @@ observed payment, fresh evidence and backend eligibility.
 The worker makes a single non-streaming request per turn without redirects,
 environment proxies or automatic retries. Local calls use the configured
 loopback Chat Completions endpoint. Hosted calls use the OpenAI Responses
-endpoint with storage disabled and a 500-token output cap. The local output
-cap defaults to 1024 and is limited to 4096. Responses over 128 KiB fail.
+endpoint with storage disabled and a 1,500-token output cap, which includes
+any hidden reasoning. The local output cap defaults to 3072 and is limited
+to 4096. Ollama's context window must also hold the prompt. Responses over 128 KiB fail.
 The local revision is an operator-supplied pin. The doctor compares a
 configured hexadecimal digest or prefix of at least 12 characters when
 Ollama provides a digest. A reported model name alone cannot establish
@@ -255,7 +260,7 @@ which weights ran.
 | Control | Behavior |
 | --- | --- |
 | Run deadline | From enqueue, 180 s for mock, `LOCAL_RUN_SECONDS` (180) or `HOSTED_RUN_SECONDS` (90). External limits accept 1–600 s. |
-| Time per call | Up to 60 s local or 30 s hosted, reduced to leave two seconds for persistence before the run deadline. |
+| Time per call | Up to 75 s local or 30 s hosted, reduced to leave two seconds for persistence before the run deadline. |
 | Hosted usage | `HOSTED_DAILY_CALL_LIMIT` defaults to 10 and accepts 1–1000. Reservations across all workers in the same database count for 24 hours, including failures. A run can stop before turn two if the limit is reached. |
 | Local concurrency | A database lock serializes reservations. A worker encountering an occupied local slot yields its claim for a later poll. |
 | Interrupted response | A committed reservation without a confirmed effect for the same step cannot be sent again. An eligible restart stops with `provider_response_unknown`. Billing may already have occurred. |

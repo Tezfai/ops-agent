@@ -59,7 +59,7 @@ This consumes local compute, electricity, disk and download bandwidth.
    private. In the persistent server configuration set `MODEL_PROVIDER=local`,
    `ALLOW_HOSTED_CALLS=false`, `SMALL_MODEL_BASE_URL=http://127.0.0.1:11434/v1`,
    `SMALL_MODEL` to the installed ID, and `SMALL_MODEL_REVISION` to the
-   installed digest. Defaults include `SMALL_MODEL_MAX_TOKENS=1024` and
+   installed digest. Defaults include `SMALL_MODEL_MAX_TOKENS=3072` and
    `LOCAL_RUN_SECONDS=180`. A reported model name alone cannot verify weights.
 2. With local PostgreSQL running, run `./scripts/dev.ps1 doctor`. Look for
    `local (selected): configured`, a listed model and a matching digest
@@ -71,6 +71,10 @@ This consumes local compute, electricity, disk and download bandwidth.
 ### Local inference results
 
 [Current handoff](implementation-status.md#resume-here) · [API cases](#five-case-api-check) · [Configuration](#reproduce-the-setup) · [Failures](#what-failed)
+
+**Superseded for current behavior.** These runs used protocol v2 and its
+1,024-token default. See the [live benchmark](live-benchmark.md) for protocol
+v3 and a repeatable command. The record below is kept as history.
 
 These are recorded development observations. The temporary harness was
 not added to CI. To compare future results, preserve the model digest,
@@ -162,7 +166,8 @@ on model and usage.
 1. In the persistent server configuration set `MODEL_PROVIDER=openai`,
    `OPENAI_API_KEY`, `OPENAI_MODEL` to an accessible tool-capable model
    and `ALLOW_HOSTED_CALLS=true` only after approving spend. The proposed
-   default alias is `gpt-4.1-mini`. Start conservatively with
+   default is `gpt-6-luna`. If your `.env` still names `gpt-4.1-mini`,
+   change it before that model [shuts down on 14 January 2027](https://developers.openai.com/api/docs/deprecations). Start conservatively with
    `HOSTED_DAILY_CALL_LIMIT=10` and `HOSTED_RUN_SECONDS=90` or lower limits
    appropriate to your project. These limits do not cap monetary spend.
 2. Run `./scripts/dev.ps1 doctor` with the local database running. Expect
